@@ -22,3 +22,6 @@ class DemandeViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(message__icontains=search)
 
         return queryset.order_by('-created_at')
+
+    def perform_create(self, serializer):
+        serializer.save(sender=self.request.user)
