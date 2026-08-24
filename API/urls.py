@@ -17,5 +17,7 @@ urlpatterns = [
 
     path('activities/', include('activities.urls')),
     path('badges/', include('badges.urls')),
+    path('conversations/', include('conversations.urls')),
+    path('blocked/', include('blocked.urls')),
 
 ]

@@ -3,6 +3,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from .models import Demande
 from .serializers import DemandeSerializer
+from conversations.models import Conversation, ConversationParticipant, Message
 
 class DemandeViewSet(viewsets.ModelViewSet):
     serializer_class = DemandeSerializer
@@ -59,12 +60,22 @@ class DemandeViewSet(viewsets.ModelViewSet):
         demande.status = 'accepte'
         demande.save()
         
-        # TODO: Créer Conversation quand le module conversations sera prêt
-        # from conversations.models import Conversation, ConversationParticipant
-        # from conversations.services import ConversationService
-        # ConversationService.create_conversation_from_demande(demande)
+        # Créer une conversation entre le sender et le receiver
+        conversation = Conversation.objects.create()
+        conversation.participants.add(demande.sender, demande.receiver)
         
-        return Response({'message': 'Demande acceptée avec succès'}, status=status.HTTP_200_OK)
+        # Ajouter les infos de participants
+        ConversationParticipant.objects.create(conversation=conversation, user=demande.sender)
+        ConversationParticipant.objects.create(conversation=conversation, user=demande.receiver)
+        
+        # Envoyer un message initial automatique
+        Message.objects.create(
+            conversation=conversation,
+            sender=demande.receiver,
+            content=f"Demande acceptée. Message original: {demande.message}"
+        )
+        
+        return Response({'message': 'Demande acceptée avec succès', 'conversation_id': conversation.id}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def reject(self, request, pk=None):
