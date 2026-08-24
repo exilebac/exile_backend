@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import DemandeViewSet
 
 router = DefaultRouter()
-router.register(r'demandes', DemandeViewSet, basename='demande')
+router.register(r'', DemandeViewSet, basename='demande')
 
 urlpatterns = [
     path('', include(router.urls)),
