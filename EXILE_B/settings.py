@@ -110,6 +110,9 @@ INSTALLED_APPS = [
     "profil",
     "activities",
     "badges",
+    "conversations",
+    "blocked",
+    "videos",
 
     "drf_spectacular",
     "drf_spectacular_sidecar",

@@ -80,7 +80,7 @@ class ConversationViewSet(viewsets.ModelViewSet):
             participant_info.save()
         
         # Mark all messages as read
-        conversation.messages.filter(sender__ne=request.user).update(read=True)
+        conversation.messages.exclude(sender=request.user).update(read=True)
         
         return Response({'status': 'marked as read'})
     
@@ -116,6 +116,17 @@ class MessageViewSet(viewsets.ModelViewSet):
         
         # Update conversation timestamp
         conversation.save()
+    
+    @action(detail=False, methods=['get'])
+    def important(self, request):
+        """Get all important messages for the current user"""
+        important_messages = Message.objects.filter(
+            conversation__participants=request.user,
+            is_important=True
+        ).select_related('sender', 'conversation')
+        
+        serializer = MessageSerializer(important_messages, many=True)
+        return Response(serializer.data)
     
     @action(detail=True, methods=['post'])
     def mark_important(self, request, pk=None):
