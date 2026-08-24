@@ -7,6 +7,7 @@ class Demande(models.Model):
         ('refuse', 'Refusé'),
         ('accepte', 'Accepté'),
         ('bloque', 'Bloqué'),
+        ('annule', 'Annulé'),
     ]
 
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='demandes_envoyees')
