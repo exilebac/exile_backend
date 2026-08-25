@@ -43,68 +43,73 @@ class ProfilViewSet(viewsets.ModelViewSet):
             serializer.instance.profession = self.request.user.profession
             serializer.instance.save()
 
-    @action(detail=False, methods=['get', 'put', 'patch'], url_path='me')
-    def me(self, request):
-        try:
-            if not request.user.is_authenticated:
-                return Response({'detail': 'Authentication required'}, status=401)
-
-            profile, created = Profil.objects.get_or_create(user=request.user)
-
-            # Synchroniser les données CustomUser vers Profil lors de la création
-            if created:
-                profile.profession = request.user.profession
-                profile.speciality = request.user.speciality
-                profile.save()
-
-            if request.method in ['PUT', 'PATCH']:
-                # Gérer l'upload de fichiers vers Supabase
-                if 'photo' in request.FILES:
-                    from API.services.supabase_service import upload_file
-                    photo_file = request.FILES['photo']
-                    photo_filename = f"profile_{request.user.id}_{photo_file.name}"
-                    upload_result = upload_file(photo_file, photo_filename)
-                    # Stocker le nom réellement généré par Supabase (il contient un UUID)
-                    profile.photo = upload_result["filename"]
-                
-                if 'banner' in request.FILES:
-                    from API.services.supabase_service import upload_file
-                    banner_file = request.FILES['banner']
-                    banner_filename = f"banner_{request.user.id}_{banner_file.name}"
-                    upload_result = upload_file(banner_file, banner_filename)
-                    # Stocker le nom réellement généré par Supabase (il contient un UUID)
-                    profile.banner = upload_result["filename"]
-                
-                # Synchroniser la profession entre CustomUser et Profil
-                if 'profession' in request.data:
-                    profession = request.data['profession']
-                    # Mettre à jour CustomUser avec restriction de 30 jours
-                    if hasattr(request.user, 'can_update_profession') and request.user.can_update_profession():
-                        request.user.profession = profession
-                        request.user.last_profession_update = timezone.now()
-                        request.user.save()
-                    # Mettre à jour Profil (sans restriction)
-                    profile.profession = profession
-                
-                # Créer une copie de request.data sans les fichiers
-                data_copy = request.data.copy()
-                if 'photo' in data_copy:
-                    del data_copy['photo']
-                if 'banner' in data_copy:
-                    del data_copy['banner']
-                
-                # Mettre à jour les autres champs (sans les fichiers)
-                serializer = ProfilSerializer(profile, data=data_copy, partial=request.method == 'PATCH', context={'request': request})
-                serializer.is_valid(raise_exception=True)
-                serializer.save()
-                
-                # Sauvegarder le profil avec les noms de fichiers Supabase
-                profile.save()
-                
-                return Response(serializer.data)
-            serializer = ProfilSerializer(profile, context={'request': request})
-            return Response(serializer.data)
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            return Response({'detail': str(e)}, status=500)
+    def update(self, request, *args, **kwargs):
+        partial = kwargs.pop('partial', False)
+        instance = self.get_object()
+        
+        # Vérifier que l'utilisateur a le droit de modifier ce profil
+        if instance.user != request.user:
+            return Response({'detail': 'Permission denied'}, status=403)
+        
+        # Gérer l'upload de fichiers vers Supabase AVANT toute autre opération
+        photo_file = request.FILES.get('photo')
+        banner_file = request.FILES.get('banner')
+        
+        print(f'Files in request.FILES: {list(request.FILES.keys())}')
+        print(f'Photo file: {photo_file}')
+        print(f'Banner file: {banner_file}')
+        
+        if photo_file:
+            from API.services.supabase_service import upload_file
+            photo_filename = f"profile_{request.user.id}_{photo_file.name}"
+            print(f'Uploading photo: {photo_filename}')
+            upload_result = upload_file(photo_file, photo_filename)
+            print(f'Photo upload result: {upload_result}')
+            instance.photo = upload_result["filename"]
+        
+        if banner_file:
+            from API.services.supabase_service import upload_file
+            banner_filename = f"banner_{request.user.id}_{banner_file.name}"
+            print(f'Uploading banner: {banner_filename}')
+            upload_result = upload_file(banner_file, banner_filename)
+            print(f'Banner upload result: {upload_result}')
+            instance.banner = upload_result["filename"]
+        
+        # Supprimer les fichiers de request.FILES pour éviter pickle error
+        if 'photo' in request.FILES:
+            del request.FILES['photo']
+        if 'banner' in request.FILES:
+            del request.FILES['banner']
+        
+        # Synchroniser la profession entre CustomUser et Profil
+        if 'profession' in request.data:
+            profession = request.data['profession']
+            # Mettre à jour CustomUser avec restriction de 30 jours
+            if hasattr(request.user, 'can_update_profession') and request.user.can_update_profession():
+                request.user.profession = profession
+                request.user.last_profession_update = timezone.now()
+                request.user.save()
+            # Mettre à jour Profil (sans restriction)
+            instance.profession = profession
+        
+        # Créer une copie de request.data sans les fichiers
+        from django.http import QueryDict
+        data_copy = QueryDict(mutable=True)
+        for key, value in request.data.items():
+            if key not in ['photo', 'banner']:
+                data_copy[key] = value
+        
+        # Mettre à jour les autres champs (sans les fichiers)
+        serializer = self.get_serializer(instance, data=data_copy, partial=partial, context={'request': request})
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        
+        # Sauvegarder le profil avec les noms de fichiers Supabase
+        instance.save()
+        print(f'Profile saved with photo: {instance.photo}, banner: {instance.banner}')
+        
+        # Sérialiser l'instance mise à jour pour la réponse
+        response_serializer = self.get_serializer(instance, context={'request': request})
+        response_data = response_serializer.data
+        print(f'Response data: {response_data}')
+        return Response(response_data)
