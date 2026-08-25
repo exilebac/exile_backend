@@ -32,22 +32,27 @@ class ProfilSerializer(serializers.ModelSerializer):
         model = Profil
         fields = ['id', 'user', 'username', 'full_name', 'email', 'user_profession', 'user_speciality', 'country', 'city', 'photo', 'photo_url', 'bio', 'location', 'website', 'profession', 'speciality', 'banner', 'banner_url', 'created_at', 'skills', 'last_profession_update', 'date_joined']
     
+    def _signed_image_url(self, filename):
+        """URL signee d'une image du bucket Exile_images (None si indisponible)."""
+        if not filename:
+            return None
+        try:
+            from API.services.supabase_service import supabase
+            result = supabase.storage.from_("Exile_images").create_signed_url(filename, 3600)
+            if isinstance(result, dict):
+                # Supabase peut retourner differentes clefs selon la version du client
+                return (
+                    result.get('signed_url')
+                    or result.get('signedUrl')
+                    or result.get('signedURL')
+                )
+            return result
+        except Exception as error:
+            print(f"Erreur generation URL signee pour {filename}: {error}")
+            return None
+
     def get_photo_url(self, obj):
-        if obj.photo:
-            try:
-                from API.services.supabase_service import supabase
-                signed_url = supabase.storage.from_("Exile_images").create_signed_url(obj.photo, 3600)
-                return signed_url.get('signed_url') if isinstance(signed_url, dict) else signed_url
-            except:
-                return None
-        return None
-    
+        return self._signed_image_url(obj.photo)
+
     def get_banner_url(self, obj):
-        if obj.banner:
-            try:
-                from API.services.supabase_service import supabase
-                signed_url = supabase.storage.from_("Exile_images").create_signed_url(obj.banner, 3600)
-                return signed_url.get('signed_url') if isinstance(signed_url, dict) else signed_url
-            except:
-                return None
-        return None
+        return self._signed_image_url(obj.banner)
