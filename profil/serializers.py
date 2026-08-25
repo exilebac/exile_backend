@@ -24,9 +24,8 @@ class ProfilSerializer(serializers.ModelSerializer):
     skills = SkillSerializer(many=True, read_only=True)
     photo_url = serializers.SerializerMethodField()
     banner_url = serializers.SerializerMethodField()
-    # photo et banner sont read_only car gérés manuellement dans la vue
-    photo = serializers.CharField(read_only=True, required=False, allow_blank=True)
-    banner = serializers.CharField(read_only=True, required=False, allow_blank=True)
+    photo = serializers.CharField(required=False, allow_blank=True)
+    banner = serializers.CharField(required=False, allow_blank=True)
 
     class Meta:
         model = Profil
