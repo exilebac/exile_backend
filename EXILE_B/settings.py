@@ -53,12 +53,20 @@ SUPABASE_KEY = env("SUPABASE_KEY", default="")
 # DATABASE_URL=postgresql://postgres.xxxxx:mot_de_passe@....pooler.supabase.com:5432/postgres
 #
 # Django utilise automatiquement PostgreSQL si DATABASE_URL
-# est présente.
+# est présente. Sinon, utilise SQLite pour le développement local.
 #
 
-DATABASES = {
-    "default": env.db("DATABASE_URL")
-}
+if "DATABASE_URL" in env:
+    DATABASES = {
+        "default": env.db("DATABASE_URL")
+    }
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR / "db.sqlite3",
+        }
+    }
 
 
 # ============================================================
@@ -92,6 +100,7 @@ AUTH_USER_MODEL = "users.CustomUser"
 # ============================================================
 
 INSTALLED_APPS = [
+    "daphne",
     "django.contrib.admin",
     "django.contrib.auth",
     "django.contrib.contenttypes",
@@ -100,6 +109,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
 
     "rest_framework",
+    "channels",
 
     "users",
     "API",
@@ -119,6 +129,18 @@ INSTALLED_APPS = [
 
     "corsheaders",
 ]
+
+# ============================================================
+# CHANNELS / WEBSOCKET
+# ============================================================
+
+ASGI_APPLICATION = "EXILE_B.asgi.application"
+
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels.layers.InMemoryChannelLayer",
+    }
+}
 
 
 # ============================================================
@@ -171,8 +193,8 @@ REST_FRAMEWORK = {
 from datetime import timedelta
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=60),
-    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ACCESS_TOKEN_LIFETIME": timedelta(days=7),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=60),
     "ROTATE_REFRESH_TOKENS": False,
     "BLACKLIST_AFTER_ROTATION": False,
     "UPDATE_LAST_LOGIN": False,

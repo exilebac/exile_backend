@@ -16,7 +16,9 @@ class ConversationViewSet(viewsets.ModelViewSet):
     
     def get_queryset(self):
         user = self.request.user
-        return Conversation.objects.filter(participants=user)
+        if not user or not user.is_authenticated:
+            return Conversation.objects.none()
+        return Conversation.objects.filter(participants=user).distinct()
     
     def perform_create(self, serializer):
         # Add current user to participants
@@ -38,8 +40,8 @@ class ConversationViewSet(viewsets.ModelViewSet):
         ).distinct().first()
         
         if existing:
-            # Send initial message if provided
-            if initial_message:
+            # Ne créer de message initial que si la conversation est vide
+            if initial_message and not existing.messages.exists():
                 Message.objects.create(
                     conversation=existing,
                     sender=request.user,
@@ -107,14 +109,10 @@ class MessageViewSet(viewsets.ModelViewSet):
         
         # Check if user is participant
         if not conversation.participants.filter(id=self.request.user.id).exists():
-            return Response(
-                {'error': 'You are not a participant in this conversation'},
-                status=status.HTTP_403_FORBIDDEN
-            )
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied('Vous ne participez pas à cette conversation')
         
         serializer.save(sender=self.request.user)
-        
-        # Update conversation timestamp
         conversation.save()
     
     @action(detail=False, methods=['get'])

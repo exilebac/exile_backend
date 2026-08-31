@@ -3,6 +3,15 @@ from django.conf import settings
 import mimetypes
 import os
 import uuid
+import unicodedata
+import re
+
+def sanitize_key(name: str, max_len: int = 40) -> str:
+    """Nettoie une chaîne pour qu'elle contienne uniquement des caractères ASCII valides pour S3/Supabase."""
+    normalized = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode('ascii')
+    cleaned = re.sub(r'[^a-zA-Z0-9_-]', '_', normalized)
+    cleaned = re.sub(r'_+', '_', cleaned).strip('_')
+    return (cleaned[:max_len] if cleaned else 'file')
 
 
 # ============================================================
@@ -24,29 +33,14 @@ def upload_video(file, filename=None):
     Upload une vidéo dans le bucket Exile_videos.
 
     Le nom final est rendu unique afin d'éviter les erreurs
-    Supabase 409 Duplicate.
-
-    Args:
-        file: fichier Django reçu par request.FILES
-        filename: nom souhaité du fichier
-
-    Returns:
-        réponse Supabase
+    Supabase 409 Duplicate et 400 InvalidKey.
     """
 
     try:
-        # ----------------------------------------------------
-        # Lire le fichier
-        # ----------------------------------------------------
-
         file_content = file.read()
 
         if not file_content:
             raise ValueError("Le fichier vidéo est vide.")
-
-        # ----------------------------------------------------
-        # Déterminer le nom original
-        # ----------------------------------------------------
 
         if filename:
             original_name = os.path.basename(filename)
@@ -55,26 +49,13 @@ def upload_video(file, filename=None):
                 getattr(file, "name", "video.mp4")
             )
 
-        # ----------------------------------------------------
-        # Nettoyer le nom du fichier
-        # ----------------------------------------------------
-
         name, extension = os.path.splitext(original_name)
 
         if not extension:
             extension = ".mp4"
 
-        # Éviter les espaces et caractères problématiques
-        safe_name = "".join(
-            character if character.isalnum() or character in ("-", "_")
-            else "_"
-            for character in name
-        )
-
-        # ----------------------------------------------------
-        # Générer un nom UNIQUE
-        # ----------------------------------------------------
-
+        # Nettoyage strict ASCII
+        safe_name = sanitize_key(name)
         unique_id = uuid.uuid4().hex
 
         final_filename = (
@@ -161,12 +142,7 @@ def upload_file(file, filename=None):
 
         name, extension = os.path.splitext(original_name)
 
-        safe_name = "".join(
-            character if character.isalnum() or character in ("-", "_")
-            else "_"
-            for character in name
-        )
-
+        safe_name = sanitize_key(name)
         unique_id = uuid.uuid4().hex
 
         final_filename = (

@@ -1,9 +1,13 @@
-from rest_framework import viewsets, permissions
+from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from django.db import transaction
+from django.contrib.auth import get_user_model
 from .models import Abonnement, Favoris
 from .serializers import AbonnementSerializer, FavorisSerializer
 from accueil.models import Video
+
+User = get_user_model()
 
 class AbonnementViewSet(viewsets.ModelViewSet):
     serializer_class = AbonnementSerializer
@@ -13,13 +17,48 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         user = self.request.user
         return Abonnement.objects.filter(user=user)
 
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
+
+    @action(detail=False, methods=['post'], url_path='toggle')
+    def toggle(self, request):
+        """
+        Bascule atomique d'abonnement à un professionnel avec protection anti-doublon.
+        """
+        professionnel_id = request.data.get('professionnel_id') or request.data.get('user_id') or request.data.get('target_user_id')
+        if not professionnel_id:
+            return Response({"error": "Identifiant du professionnel requis."}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_user = User.objects.filter(pk=professionnel_id).first()
+        if not target_user:
+            return Response({"error": "Professionnel introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        if target_user == request.user:
+            return Response({"error": "Vous ne pouvez pas vous abonner à vous-même."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            sub = Abonnement.objects.filter(user=request.user, professionnel=target_user).first()
+            if sub:
+                sub.delete()
+                is_subscribed = False
+            else:
+                Abonnement.objects.create(user=request.user, professionnel=target_user)
+                is_subscribed = True
+
+            count = Abonnement.objects.filter(professionnel=target_user).count()
+
+        return Response({
+            "is_subscribed": is_subscribed,
+            "subscribers_count": count,
+            "professionnel_id": target_user.id
+        })
+
     @action(detail=False, methods=['get'], url_path='subscribers')
     def subscribers(self, request):
         """Retourne la liste des abonnés de l'utilisateur connecté"""
         from profil.models import Profil
         try:
             user_profile = Profil.objects.get(user=request.user)
-            # Compter les utilisateurs qui s'abonnent à ce professionnel
             subscribers_count = Abonnement.objects.filter(professionnel=request.user).count()
             return Response({
                 'count': subscribers_count,
@@ -49,5 +88,5 @@ class FeedViewSet(viewsets.ViewSet):
         return Response({
             "videos": [v.title for v in videos],
             "favoris": [f.video.title for f in favoris],
-            "suggestions": ["Suggestion 1", "Suggestion 2"]  # Placeholder
+            "suggestions": ["Suggestion 1", "Suggestion 2"]
         })

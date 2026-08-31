@@ -32,23 +32,15 @@ class ProfilSerializer(serializers.ModelSerializer):
         fields = ['id', 'user', 'username', 'full_name', 'email', 'user_profession', 'user_speciality', 'country', 'city', 'photo', 'photo_url', 'bio', 'location', 'website', 'profession', 'speciality', 'banner', 'banner_url', 'created_at', 'skills', 'last_profession_update', 'date_joined']
     
     def _signed_image_url(self, filename):
-        """URL signee d'une image du bucket Exile_images (None si indisponible)."""
+        """URL publique instantanée (0ms sans requête bloquante) d'une image du bucket Exile_images."""
         if not filename:
             return None
-        try:
-            from API.services.supabase_service import supabase
-            result = supabase.storage.from_("Exile_images").create_signed_url(filename, 3600)
-            if isinstance(result, dict):
-                # Supabase peut retourner differentes clefs selon la version du client
-                return (
-                    result.get('signed_url')
-                    or result.get('signedUrl')
-                    or result.get('signedURL')
-                )
-            return result
-        except Exception as error:
-            print(f"Erreur generation URL signee pour {filename}: {error}")
-            return None
+        clean = str(filename).strip()
+        if clean.startswith('http://') or clean.startswith('https://') or clean.startswith('data:') or clean.startswith('blob:'):
+            return clean
+        clean_name = clean.lstrip('/')
+        supabase_base = getattr(settings, 'SUPABASE_URL', 'https://rmbvwaemgiijitumhnys.supabase.co')
+        return f"{supabase_base}/storage/v1/object/public/Exile_images/{clean_name}"
 
     def get_photo_url(self, obj):
         return self._signed_image_url(obj.photo)

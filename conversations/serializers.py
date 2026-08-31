@@ -2,10 +2,39 @@ from rest_framework import serializers
 from .models import Conversation, Message, ConversationParticipant
 from users.models import CustomUser
 
+def get_user_avatar_url(user):
+    try:
+        profil = getattr(user, 'profil', None)
+        if profil and profil.photo:
+            photo = str(profil.photo).strip()
+            if photo.startswith('http://') or photo.startswith('https://') or photo.startswith('data:'):
+                return photo
+            try:
+                from API.services.supabase_service import supabase
+                result = supabase.storage.from_("Exile_images").create_signed_url(photo, 86400)
+                if isinstance(result, dict):
+                    signed = result.get('signed_url') or result.get('signedUrl') or result.get('signedURL')
+                    if signed:
+                        return signed
+                if isinstance(result, str) and result.startswith('http'):
+                    return result
+            except Exception:
+                pass
+            clean_name = photo.lstrip('/')
+            return f"https://phjpbbcymhtppfkyoegk.supabase.co/storage/v1/object/public/Exile_images/{clean_name}"
+    except Exception:
+        pass
+    return None
+
 class UserSerializer(serializers.ModelSerializer):
+    avatar_url = serializers.SerializerMethodField()
+
     class Meta:
         model = CustomUser
         fields = ['id', 'username', 'full_name', 'avatar_url']
+
+    def get_avatar_url(self, obj):
+        return get_user_avatar_url(obj)
 
 class ConversationParticipantSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
@@ -16,11 +45,18 @@ class ConversationParticipantSerializer(serializers.ModelSerializer):
 
 class MessageSerializer(serializers.ModelSerializer):
     sender = UserSerializer(read_only=True)
+    sender_id = serializers.IntegerField(source='sender.id', read_only=True)
+    sender_username = serializers.CharField(source='sender.username', read_only=True)
+    sender_name = serializers.CharField(source='sender.full_name', read_only=True)
+    sender_avatar = serializers.SerializerMethodField()
+
+    def get_sender_avatar(self, obj):
+        return get_user_avatar_url(obj.sender)
     
     class Meta:
         model = Message
-        fields = ['id', 'conversation', 'sender', 'content', 'is_important', 'read', 'created_at']
-        read_only_fields = ['sender']
+        fields = ['id', 'conversation', 'sender', 'sender_id', 'sender_username', 'sender_name', 'sender_avatar', 'content', 'is_important', 'read', 'created_at']
+        read_only_fields = ['sender', 'created_at']
 
 class ConversationSerializer(serializers.ModelSerializer):
     participants = UserSerializer(many=True, read_only=True)
@@ -34,24 +70,30 @@ class ConversationSerializer(serializers.ModelSerializer):
         fields = ['id', 'participants', 'messages', 'participant_info', 'is_pinned', 'created_at', 'updated_at', 'last_message', 'unread_count']
     
     def get_last_message(self, obj):
-        last_msg = obj.messages.last()
-        if last_msg:
-            return MessageSerializer(last_msg).data
+        try:
+            last_msg = obj.messages.last()
+            if last_msg:
+                return MessageSerializer(last_msg).data
+        except Exception:
+            pass
         return None
     
     def get_unread_count(self, obj):
-        request = self.context.get('request')
-        if not request or not request.user.is_authenticated:
+        try:
+            request = self.context.get('request')
+            if not request or not request.user or not request.user.is_authenticated:
+                return 0
+            
+            participant_info = obj.participant_info.filter(user=request.user).first()
+            if not participant_info or not participant_info.last_read_at:
+                return obj.messages.filter(read=False).exclude(sender=request.user).count()
+            
+            return obj.messages.filter(
+                read=False,
+                created_at__gt=participant_info.last_read_at
+            ).exclude(sender=request.user).count()
+        except Exception:
             return 0
-        
-        participant_info = obj.participant_info.filter(user=request.user).first()
-        if not participant_info or not participant_info.last_read_at:
-            return obj.messages.filter(read=False).exclude(sender=request.user).count()
-        
-        return obj.messages.filter(
-            read=False,
-            created_at__gt=participant_info.last_read_at
-        ).exclude(sender=request.user).count()
 
 class CreateConversationSerializer(serializers.Serializer):
     participant_id = serializers.IntegerField()
@@ -60,4 +102,4 @@ class CreateConversationSerializer(serializers.Serializer):
 class CreateMessageSerializer(serializers.ModelSerializer):
     class Meta:
         model = Message
-        fields = ['content', 'is_important']
+        fields = ['conversation', 'content', 'is_important']
