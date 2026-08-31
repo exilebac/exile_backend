@@ -19,6 +19,9 @@ class ChatConsumer(AsyncWebsocketConsumer):
         self.conversation_id = self.scope['url_route']['kwargs']['conversation_id']
         self.room_group_name = f'chat_{self.conversation_id}'
 
+        # Accept connection first to avoid ASGI 500 Handshake errors
+        await self.accept()
+
         # 1. Authenticate via JWT query param
         token_str = self._get_token_from_scope()
         if not token_str:
@@ -38,24 +41,26 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self.close(code=4003)  # Forbidden
             return
 
-        # 3. Join the channel group
-        await self.channel_layer.group_add(
-            self.room_group_name,
-            self.channel_name
-        )
+        # 3. Join the channel group if channel_layer exists
+        if self.channel_layer:
+            try:
+                await self.channel_layer.group_add(
+                    self.room_group_name,
+                    self.channel_name
+                )
 
-        await self.accept()
-
-        # 4. Broadcast presence: user is online
-        await self.channel_layer.group_send(
-            self.room_group_name,
-            {
-                'type': 'user.presence',
-                'user_id': str(user.id),
-                'username': user.username,
-                'status': 'online',
-            }
-        )
+                # 4. Broadcast presence: user is online
+                await self.channel_layer.group_send(
+                    self.room_group_name,
+                    {
+                        'type': 'user.presence',
+                        'user_id': str(user.id),
+                        'username': user.username,
+                        'status': 'online',
+                    }
+                )
+            except Exception:
+                pass
 
     async def disconnect(self, close_code):
         if hasattr(self, 'room_group_name'):
