@@ -79,23 +79,8 @@ class ResetPasswordView(generics.GenericAPIView):
             status=status.HTTP_200_OK
         )
 
+from .serializers import UserSerializer, CustomTokenObtainPairSerializer
 
 class CustomLoginView(TokenObtainPairView):
-    permission_classes = [permissions.AllowAny]  # Explicitement AllowAny pour le login
-
-    def post(self, request, *args, **kwargs):
-        try:
-            return super().post(request, *args, **kwargs)
-        except Exception as e:
-            print(f"DEBUG: Login error: {e}")
-            import traceback
-            traceback.print_exc()
-            raise
-
-    def get_client_ip(self, request):
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[0]
-        else:
-            ip = request.META.get('REMOTE_ADDR')
-        return ip
+    permission_classes = [permissions.AllowAny]
+    serializer_class = CustomTokenObtainPairSerializer

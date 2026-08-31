@@ -32,9 +32,100 @@ class ProfilViewSet(viewsets.ModelViewSet):
         return queryset
 
     def get_permissions(self):
-        if self.action in ['update', 'partial_update', 'destroy']:
+        if self.action in ['update', 'partial_update', 'destroy', 'me']:
             return [permissions.IsAuthenticated()]
         return [permissions.AllowAny()]
+
+    @action(detail=False, methods=['get', 'patch', 'put'], permission_classes=[permissions.IsAuthenticated])
+    def me(self, request):
+        """Récupérer ou mettre à jour le profil complet de l'utilisateur connecté"""
+        profil, created = Profil.objects.get_or_create(user=request.user)
+        
+        # Récupérer la profession et spécialité de l'inscription si non renseignées
+        needs_save = False
+        if not profil.profession and request.user.profession:
+            profil.profession = request.user.profession
+            needs_save = True
+        if not profil.speciality and request.user.speciality:
+            profil.speciality = request.user.speciality
+            needs_save = True
+        if not profil.location:
+            parts = [p for p in [request.user.city, request.user.country] if p]
+            if parts:
+                profil.location = ", ".join(parts)
+                needs_save = True
+        if needs_save:
+            profil.save()
+
+        if request.method in ['PATCH', 'PUT']:
+            photo_file = request.FILES.get('photo')
+            banner_file = request.FILES.get('banner')
+            allowed_exts = ('.jpg', '.jpeg', '.png', '.webp', '.gif')
+            allowed_mimes = ('image/jpeg', 'image/png', 'image/webp', 'image/gif')
+
+            if photo_file:
+                ext = str(photo_file.name).lower()[str(photo_file.name).rfind('.'):] if '.' in photo_file.name else ''
+                content_type = getattr(photo_file, 'content_type', '')
+                if ext not in allowed_exts or (content_type and content_type not in allowed_mimes):
+                    return Response({"detail": "Format d'image non supporté. Utilisez JPG, PNG ou WEBP."}, status=400)
+                try:
+                    from API.services.supabase_service import upload_file
+                    photo_filename = f"profile_{request.user.id}_{photo_file.name}"
+                    upload_result = upload_file(photo_file, photo_filename)
+                    if upload_result and "filename" in upload_result:
+                        profil.photo = upload_result["filename"]
+                        profil.save(update_fields=['photo'])
+                except Exception as e:
+                    print(f"Erreur upload photo Supabase: {e}")
+
+            if banner_file:
+                ext = str(banner_file.name).lower()[str(banner_file.name).rfind('.'):] if '.' in banner_file.name else ''
+                content_type = getattr(banner_file, 'content_type', '')
+                if ext not in allowed_exts or (content_type and content_type not in allowed_mimes):
+                    return Response({"detail": "Format de bannière non supporté. Utilisez JPG, PNG ou WEBP."}, status=400)
+                try:
+                    from API.services.supabase_service import upload_file
+                    banner_filename = f"banner_{request.user.id}_{banner_file.name}"
+                    upload_result = upload_file(banner_file, banner_filename)
+                    if upload_result and "filename" in upload_result:
+                        profil.banner = upload_result["filename"]
+                        profil.save(update_fields=['banner'])
+                except Exception as e:
+                    print(f"Erreur upload banner Supabase: {e}")
+            
+            # Mise à jour de la profession (avec synchro CustomUser)
+            if 'profession' in request.data:
+                prof = request.data.get('profession')
+                profil.profession = prof
+                profil.save(update_fields=['profession'])
+                if hasattr(request.user, 'can_update_profession') and request.user.can_update_profession():
+                    request.user.profession = prof
+                    request.user.last_profession_update = timezone.now()
+                    request.user.save(update_fields=['profession', 'last_profession_update'])
+
+            if 'speciality' in request.data:
+                spec = request.data.get('speciality')
+                profil.speciality = spec
+                profil.save(update_fields=['speciality'])
+                request.user.speciality = spec
+                request.user.save(update_fields=['speciality'])
+
+            if 'location' in request.data:
+                profil.location = request.data.get('location')
+                profil.save(update_fields=['location'])
+
+            if 'bio' in request.data:
+                profil.bio = request.data.get('bio')
+                profil.save(update_fields=['bio'])
+
+            if 'website' in request.data:
+                profil.website = request.data.get('website')
+                profil.save(update_fields=['website'])
+
+            profil.refresh_from_db()
+
+        serializer = self.get_serializer(profil, context={'request': request})
+        return Response(serializer.data)
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)

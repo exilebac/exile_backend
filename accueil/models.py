@@ -13,3 +13,51 @@ class Video(models.Model):
 
     def __str__(self):
         return self.title
+
+class VideoLike(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='video_likes')
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='likes_set')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'video'], name='unique_user_video_like')
+        ]
+        indexes = [
+            models.Index(fields=['video', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.user} likes {self.video}"
+
+class VideoDislike(models.Model):
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='video_dislikes')
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='dislikes_set')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['user', 'video'], name='unique_user_video_dislike')
+        ]
+        indexes = [
+            models.Index(fields=['video', 'user']),
+        ]
+
+    def __str__(self):
+        return f"{self.user} dislikes {self.video}"
+
+class VideoView(models.Model):
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='video_views')
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='video_views')
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    session_key = models.CharField(max_length=100, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['video', 'user', 'created_at']),
+            models.Index(fields=['video', 'ip_address', 'created_at']),
+        ]
+
+    def __str__(self):
+        return f"View on {self.video} at {self.created_at}"

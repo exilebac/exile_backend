@@ -2,9 +2,9 @@ import mimetypes
 import os
 
 from rest_framework import serializers
+from django.conf import settings
 
-from .models import Video
-from API.services.supabase_service import supabase
+from .models import Video, VideoLike, VideoDislike
 
 
 class VideoSerializer(serializers.ModelSerializer):
@@ -25,6 +25,8 @@ class VideoSerializer(serializers.ModelSerializer):
     owner_full_name = serializers.SerializerMethodField()
 
     owner_avatar = serializers.SerializerMethodField()
+
+    owner_profession = serializers.SerializerMethodField()
 
     # Champ interne pour l'écriture de l'ID
     owner_id = serializers.IntegerField(write_only=True, required=False)
@@ -53,6 +55,16 @@ class VideoSerializer(serializers.ModelSerializer):
 
     mime_type = serializers.SerializerMethodField()
 
+    # Compteurs et états d'interaction officiels du Backend
+    views_count = serializers.IntegerField(source='views', read_only=True)
+    likes_count = serializers.SerializerMethodField()
+    dislikes_count = serializers.SerializerMethodField()
+    is_liked = serializers.SerializerMethodField()
+    is_disliked = serializers.SerializerMethodField()
+    is_favorite = serializers.SerializerMethodField()
+    subscribers_count = serializers.SerializerMethodField()
+    is_subscribed = serializers.SerializerMethodField()
+
     class Meta:
 
         model = Video
@@ -64,6 +76,7 @@ class VideoSerializer(serializers.ModelSerializer):
             "owner",
             "owner_username",
             "owner_full_name",
+            "owner_profession",
             "owner_avatar",
             "owner_id",
             "file",
@@ -74,6 +87,14 @@ class VideoSerializer(serializers.ModelSerializer):
             "created_at",
             "is_public",
             "views",
+            "views_count",
+            "likes_count",
+            "dislikes_count",
+            "is_liked",
+            "is_disliked",
+            "is_favorite",
+            "subscribers_count",
+            "is_subscribed",
             "video_available",
         ]
 
@@ -82,12 +103,21 @@ class VideoSerializer(serializers.ModelSerializer):
             "owner",
             "owner_username",
             "owner_full_name",
+            "owner_profession",
             "owner_avatar",
             "file_url",
             "cover_url",
             "mime_type",
             "created_at",
             "views",
+            "views_count",
+            "likes_count",
+            "dislikes_count",
+            "is_liked",
+            "is_disliked",
+            "is_favorite",
+            "subscribers_count",
+            "is_subscribed",
         ]
 
     def create(self, validated_data):
@@ -96,9 +126,66 @@ class VideoSerializer(serializers.ModelSerializer):
             validated_data['owner_id'] = owner_id
         return super().create(validated_data)
 
+    def get_likes_count(self, obj):
+        return obj.likes_set.count()
+
+    def get_dislikes_count(self, obj):
+        return obj.dislikes_set.count()
+
+    def get_is_liked(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return False
+        return obj.likes_set.filter(user=request.user).exists()
+
+    def get_is_disliked(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return False
+        return obj.dislikes_set.filter(user=request.user).exists()
+
+    def get_is_favorite(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated:
+            return False
+        try:
+            from abonnement.models import Favoris
+            return Favoris.objects.filter(user=request.user, video=obj).exists()
+        except Exception:
+            return False
+
+    def get_subscribers_count(self, obj):
+        if not obj.owner:
+            return 0
+        try:
+            from abonnement.models import Abonnement
+            return Abonnement.objects.filter(professionnel=obj.owner).count()
+        except Exception:
+            return 0
+
+    def get_is_subscribed(self, obj):
+        request = self.context.get('request')
+        if not request or not request.user or not request.user.is_authenticated or not obj.owner:
+            return False
+        try:
+            from abonnement.models import Abonnement
+            return Abonnement.objects.filter(user=request.user, professionnel=obj.owner).exists()
+        except Exception:
+            return False
+
     # =========================================================
-    # VIDEO URL
+    # MEDIA URLS (0ms Génération directe sans blocage réseau)
     # =========================================================
+
+    def _storage_url(self, bucket: str, filename: str) -> str | None:
+        if not filename:
+            return None
+        clean = str(filename).strip()
+        if clean.startswith("http://") or clean.startswith("https://") or clean.startswith("data:") or clean.startswith("blob:"):
+            return clean
+        clean_name = clean.lstrip("/")
+        supabase_base = getattr(settings, "SUPABASE_URL", "https://rmbvwaemgiijitumhnys.supabase.co").rstrip("/")
+        return f"{supabase_base}/storage/v1/object/public/{bucket}/{clean_name}"
 
     def get_owner_full_name(self, obj):
         """Nom réel de l'auteur, avec repli sur le username."""
@@ -112,7 +199,7 @@ class VideoSerializer(serializers.ModelSerializer):
         )
 
     def get_owner_avatar(self, obj):
-        """URL signée de la photo de profil de l'auteur (None si absente)."""
+        """URL directe de la photo de profil (0ms)."""
         owner = obj.owner
         profil = getattr(owner, "profil", None)
         if profil is None:
@@ -122,22 +209,21 @@ class VideoSerializer(serializers.ModelSerializer):
         if not profil or not profil.photo:
             return None
 
-        try:
-            result = (
-                supabase
-                .storage
-                .from_("Exile_images")
-                .create_signed_url(profil.photo, 3600)
-            )
-            if isinstance(result, dict):
-                return (
-                    result.get("signed_url")
-                    or result.get("signedUrl")
-                    or result.get("signedURL")
-                )
-            return result
-        except Exception:
+        return self._storage_url("Exile_images", profil.photo)
+
+    def get_owner_profession(self, obj):
+        """Profession réelle de l'auteur depuis son profil."""
+        owner = obj.owner
+        if not owner:
             return None
+        try:
+            from profil.models import Profil
+            profil = Profil.objects.filter(user=owner).first()
+            if profil and profil.profession:
+                return profil.profession
+        except Exception:
+            pass
+        return None
 
     def get_mime_type(self, obj):
         """Type MIME déduit de l'extension, utile au lecteur vidéo."""
@@ -145,82 +231,19 @@ class VideoSerializer(serializers.ModelSerializer):
             return None
         extension = os.path.splitext(obj.file)[1].lower()
         if extension == ".mov":
-            # Les navigateurs refusent video/quicktime alors que le conteneur
-            # (H.264/AAC) est lisible: on annonce video/mp4.
             return "video/mp4"
         guessed, _ = mimetypes.guess_type(obj.file)
         return guessed or "video/mp4"
 
     def get_file_url(self, obj):
-
         if not obj.file:
             return None
-
-        try:
-            result = (
-                supabase
-                .storage
-                .from_("Exile_videos")
-                .create_signed_url(
-                    obj.file,
-                    3600,
-                )
-            )
-
-            if isinstance(result, dict):
-
-                # Supabase peut retourner différentes clés pour l'URL signée
-                return (
-                    result.get("signed_url")
-                    or result.get("signedUrl")
-                    or result.get("signedURL")
-                )
-
-            return result
-
-        except Exception as e:
-            print(f"Erreur génération file_url pour la vidéo {obj.id}: {e}")
-            # Fallback: retourner l'URL publique directe si le fichier n'existe pas dans Supabase
-            # ou None si vraiment impossible
-            return None
-
-    # =========================================================
-    # COVER URL
-    # =========================================================
+        return self._storage_url("Exile_videos", obj.file)
 
     def get_cover_url(self, obj):
-
         if not obj.cover:
             return None
-
-        try:
-            result = (
-                supabase
-                .storage
-                .from_("Exile_images")
-                .create_signed_url(
-                    obj.cover,
-                    3600,
-                )
-            )
-
-            if isinstance(result, dict):
-                return (
-                    result.get("signed_url")
-                    or result.get("signedUrl")
-                    or result.get("signedURL")
-                )
-
-            return result
-
-        except Exception as e:
-            print(f"Erreur génération cover_url pour la vidéo {obj.id}: {e}")
-            return None
-
-    # =========================================================
-    # VIDEO AVAILABLE
-    # =========================================================
+        return self._storage_url("Exile_images", obj.cover)
 
     def get_video_available(self, obj):
-        """Indique si la vidéo est disponible (fichier existe dans Supabase)"""
         return bool(obj.file)

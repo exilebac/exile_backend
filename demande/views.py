@@ -1,6 +1,8 @@
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
 from .models import Demande
 from .serializers import DemandeSerializer
 from conversations.models import Conversation, ConversationParticipant, Message
@@ -11,23 +13,22 @@ class DemandeViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        # Filtration par type (envoyes/recues)
+        if not user or not user.is_authenticated:
+            return Demande.objects.none()
+
         type_param = self.request.query_params.get('type')
-        
         if type_param == 'envoyes':
             queryset = Demande.objects.filter(sender=user)
         elif type_param == 'recues':
             queryset = Demande.objects.filter(receiver=user)
         else:
-            # Tous : demandes envoyées et reçues
-            queryset = Demande.objects.filter(sender=user) | Demande.objects.filter(receiver=user)
+            from django.db.models import Q
+            queryset = Demande.objects.filter(Q(sender=user) | Q(receiver=user)).distinct()
 
-        # filtre selon onglet (status)
         status = self.request.query_params.get('status')
         if status:
             queryset = queryset.filter(status=status)
 
-        # barre de recherche adapte selon onglet
         search = self.request.query_params.get('search')
         if search:
             queryset = queryset.filter(message__icontains=search)
@@ -60,21 +61,35 @@ class DemandeViewSet(viewsets.ModelViewSet):
         demande.status = 'accepte'
         demande.save()
         
-        # Créer une conversation entre le sender et le receiver
-        conversation = Conversation.objects.create()
-        conversation.participants.add(demande.sender, demande.receiver)
-        
-        # Ajouter les infos de participants
-        ConversationParticipant.objects.create(conversation=conversation, user=demande.sender)
-        ConversationParticipant.objects.create(conversation=conversation, user=demande.receiver)
-        
-        # Envoyer un message initial automatique
-        Message.objects.create(
-            conversation=conversation,
-            sender=demande.receiver,
-            content=f"Demande acceptée. Message original: {demande.message}"
+        # Trouver ou créer une conversation entre le sender et le receiver
+        conversation = Conversation.objects.filter(participants=demande.sender).filter(participants=demande.receiver).distinct().first()
+        if not conversation:
+            conversation = Conversation.objects.create()
+            conversation.participants.add(demande.sender, demande.receiver)
+            ConversationParticipant.objects.create(conversation=conversation, user=demande.sender)
+            ConversationParticipant.objects.create(conversation=conversation, user=demande.receiver)
+            
+            # Enregistrer le message de la demande originale comme premier message du sender
+            if demande.message:
+                Message.objects.create(
+                    conversation=conversation,
+                    sender=demande.sender,
+                    content=demande.message
+                )
+
+        # Notifier le sender en temps réel via WebSocket
+        channel_layer = get_channel_layer()
+        room_group_name = f'chat_{conversation.id}'
+        async_to_sync(channel_layer.group_send)(
+            room_group_name,
+            {
+                'type': 'chat.request_accepted',
+                'conversation_id': str(conversation.id),
+                'accepted_by': demande.receiver.get_full_name() or demande.receiver.username,
+                'sender_id': str(demande.sender.id),
+            }
         )
-        
+
         return Response({'message': 'Demande acceptée avec succès', 'conversation_id': conversation.id}, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
