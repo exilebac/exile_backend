@@ -12,14 +12,19 @@ class UserSerializer(serializers.ModelSerializer):
     username = serializers.CharField(required=False, allow_blank=True)
 
     
+    uuid = serializers.SerializerMethodField()
+
     class Meta:
         model = CustomUser
         fields = [
-            'id','full_name','username','email','password','confirm_password',
-            'phone_number','birth_date','gender','profession','speciality','country','city',
-            'last_login_time','last_login_ip'
+            'id', 'uuid', 'full_name', 'username', 'email', 'password', 'confirm_password',
+            'phone_number', 'birth_date', 'gender', 'profession', 'speciality', 'country', 'city',
+            'last_login_time', 'last_login_ip'
         ]
-        read_only_fields = ['last_login_time','last_login_ip']
+        read_only_fields = ['last_login_time', 'last_login_ip']
+
+    def get_uuid(self, obj):
+        return str(obj.id)
 
     def validate_password(self, value):
         # Validation simplifiée: min 8 caractères

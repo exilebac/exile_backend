@@ -28,10 +28,14 @@ def get_user_avatar_url(user):
 
 class UserSerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
+    uuid = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomUser
-        fields = ['id', 'username', 'full_name', 'avatar_url']
+        fields = ['id', 'uuid', 'username', 'full_name', 'avatar_url']
+
+    def get_uuid(self, obj):
+        return str(obj.id)
 
     def get_avatar_url(self, obj):
         return get_user_avatar_url(obj)
