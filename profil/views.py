@@ -31,6 +31,23 @@ class ProfilViewSet(viewsets.ModelViewSet):
             queryset = queryset.filter(user_id=user_id)
         return queryset
 
+    def get_object(self):
+        pk = self.kwargs.get('pk')
+        try:
+            return super().get_object()
+        except Exception:
+            profil = Profil.objects.filter(user_id=pk).first()
+            if profil:
+                return profil
+            from django.contrib.auth import get_user_model
+            User = get_user_model()
+            target_user = User.objects.filter(id=pk).first()
+            if target_user:
+                profil, _ = Profil.objects.get_or_create(user=target_user)
+                return profil
+            from rest_framework.exceptions import NotFound
+            raise NotFound("Profil non trouvé")
+
     def get_permissions(self):
         if self.action in ['update', 'partial_update', 'destroy', 'me']:
             return [permissions.IsAuthenticated()]
