@@ -22,5 +22,8 @@ urlpatterns = [
     path('activities/', include('activities.urls')),
     path('badges/', include('badges.urls')),
     path('conversations/', include('conversations.urls')),
-    path('blocked/', include('blocked.urls')),
+    path('pub/annonces/', __import__('API.views', fromlist=['pub_annonces_view']).pub_annonces_view, name='pub_annonces'),
+    path('pub/annonces/click/', __import__('API.views', fromlist=['pub_click_view']).pub_click_view, name='pub_click'),
+    path('pub/annonces/inquiry/', __import__('API.views', fromlist=['pub_inquiry_view']).pub_inquiry_view, name='pub_inquiry'),
+    path('pub/annonces/notifications/', __import__('API.views', fromlist=['pub_notifications_view']).pub_notifications_view, name='pub_notifications'),
 ]
