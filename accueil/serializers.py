@@ -17,6 +17,9 @@ class VideoSerializer(serializers.ModelSerializer):
         read_only=True  # Lecture seule
     )
 
+    uuid = serializers.SerializerMethodField()
+    owner_uuid = serializers.SerializerMethodField()
+
     owner_username = serializers.CharField(
         source="owner.username",
         read_only=True,
@@ -71,9 +74,11 @@ class VideoSerializer(serializers.ModelSerializer):
 
         fields = [
             "id",
+            "uuid",
             "title",
             "description",
             "owner",
+            "owner_uuid",
             "owner_username",
             "owner_full_name",
             "owner_profession",
@@ -100,7 +105,9 @@ class VideoSerializer(serializers.ModelSerializer):
 
         read_only_fields = [
             "id",
+            "uuid",
             "owner",
+            "owner_uuid",
             "owner_username",
             "owner_full_name",
             "owner_profession",
@@ -125,6 +132,12 @@ class VideoSerializer(serializers.ModelSerializer):
         if owner_id:
             validated_data['owner_id'] = owner_id
         return super().create(validated_data)
+
+    def get_uuid(self, obj):
+        return str(obj.id)
+
+    def get_owner_uuid(self, obj):
+        return str(obj.owner.id) if obj.owner else None
 
     def get_likes_count(self, obj):
         return obj.likes_set.count()

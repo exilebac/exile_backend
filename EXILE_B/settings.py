@@ -31,6 +31,10 @@ ALLOWED_HOSTS = env.list(
     default=["localhost", "127.0.0.1", "exile-backend-9q6o.onrender.com"]
 )
 
+# Taille maximale d'envoi pour les fichiers multimédias publicitaires (GIF, Vidéos, etc.) : 50 Mo
+DATA_UPLOAD_MAX_MEMORY_SIZE = 50 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 50 * 1024 * 1024
+
 
 # ============================================================
 # SUPABASE
