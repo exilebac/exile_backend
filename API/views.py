@@ -216,13 +216,13 @@ def serialize_notification(n):
 @permission_classes([AllowAny])
 def pub_notifications_view(request):
     """
-    Enregistre et synchronise les notifications publicitaires et système.
+    Enregistre et synchronise les notifications publicitaires et système isolées par utilisateur.
     """
     if request.method == "POST":
         notif = request.data.get("notification", request.data)
         if isinstance(notif, dict):
             notif_id = str(notif.get("id") or f"notif_{int(request.data.get('timestamp', 0))}")
-            user_uuid = str(notif.get("userUuid") or notif.get("targetUserUuid") or "")
+            user_uuid = str(notif.get("userUuid") or notif.get("targetUserUuid") or notif.get("user_uuid") or "")
             notif_type = str(notif.get("type", "system"))
             title = str(notif.get("title", ""))
             message = str(notif.get("message", ""))
@@ -249,50 +249,27 @@ def pub_notifications_view(request):
                 )
             except Exception:
                 pass
-
-        existing = []
-        if NOTIFICATIONS_FILE.exists():
-            try:
-                with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
-                    existing = json.load(f)
-            except Exception:
-                existing = []
-        if isinstance(notif, dict):
-            existing.insert(0, notif)
-        elif isinstance(notif, list):
-            existing = notif + existing
-        try:
-            with open(NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
-                json.dump(existing[:100], f, ensure_ascii=False, indent=2)
             return Response({"success": True})
-        except Exception as e:
-            return Response({"error": str(e)}, status=500)
+        return Response({"error": "Notification invalide"}, status=400)
 
-    # GET
+    # GET: STRICTEMENT FILTRÉ PAR USER_UUID
     try:
-        user_uuid = request.query_params.get("userUuid", "")
+        user_uuid = request.query_params.get("userUuid") or request.query_params.get("user_uuid", "")
         qs = ExileNotification.objects.all()
         if user_uuid:
             from django.db.models import Q
-            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid=""))
-        if qs.exists():
-            return Response([serialize_notification(n) for n in qs[:60]])
+            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid="global"))
+        else:
+            qs = qs.filter(user_uuid="global")
+        return Response([serialize_notification(n) for n in qs[:100]])
     except Exception:
-        pass
-
-    if NOTIFICATIONS_FILE.exists():
-        try:
-            with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
-                return Response(json.load(f))
-        except Exception:
-            return Response([])
-    return Response([])
+        return Response([])
 
 @api_view(["GET", "POST"])
 @permission_classes([AllowAny])
 def notifications_view(request):
     """
-    Point d'entrée universel pour les notifications cross-utilisateurs et système.
+    Point d'entrée universel pour les notifications cross-utilisateurs et système, strictement cloisonnées par user_uuid.
     """
     if request.method == "POST":
         notifs = request.data.get("notifications", request.data)
@@ -303,7 +280,7 @@ def notifications_view(request):
                 notif_id = str(item.get("id") or f"notif_{int(request.data.get('timestamp', 0))}")
                 if not notif_id:
                     continue
-                user_uuid = str(item.get("userUuid") or item.get("targetUserUuid") or "")
+                user_uuid = str(item.get("userUuid") or item.get("targetUserUuid") or item.get("user_uuid") or "")
                 notif_type = str(item.get("type", "system"))
                 title = str(item.get("title", ""))
                 message = str(item.get("message", ""))
@@ -333,25 +310,18 @@ def notifications_view(request):
             return Response({"success": True, "count": len(notifs)})
         return Response({"error": "Données invalides"}, status=400)
 
-    # GET
+    # GET: STRICTEMENT FILTRÉ PAR USER_UUID
     try:
-        user_uuid = request.query_params.get("userUuid", "")
+        user_uuid = request.query_params.get("userUuid") or request.query_params.get("user_uuid", "")
         qs = ExileNotification.objects.all()
         if user_uuid:
             from django.db.models import Q
-            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid=""))
-        if qs.exists():
-            return Response([serialize_notification(n) for n in qs[:100]])
+            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid="global"))
+        else:
+            qs = qs.filter(user_uuid="global")
+        return Response([serialize_notification(n) for n in qs[:100]])
     except Exception:
-        pass
-
-    if NOTIFICATIONS_FILE.exists():
-        try:
-            with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
-                return Response(json.load(f))
-        except Exception:
-            return Response([])
-    return Response([])
+        return Response([])
 
 @api_view(["DELETE", "PATCH", "POST"])
 @permission_classes([AllowAny])
