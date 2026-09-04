@@ -5,7 +5,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from .services.supabase_service import upload_video, get_signed_url
-from .models import PubliciteCampagne
+from .models import PubliciteCampagne, ExileNotification
 
 ADS_FILE = Path(__file__).resolve().parent.parent / "exile_shared_ads.json"
 
@@ -186,14 +186,70 @@ def pub_inquiry_view(request):
 
 NOTIFICATIONS_FILE = Path(__file__).resolve().parent.parent / "exile_shared_notifications.json"
 
+def serialize_notification(n):
+    action_btn = None
+    if n.action_button:
+        try:
+            action_btn = json.loads(n.action_button)
+        except Exception:
+            action_btn = None
+    data_payload = {}
+    if n.data_payload:
+        try:
+            data_payload = json.loads(n.data_payload)
+        except Exception:
+            data_payload = {}
+    return {
+        "id": n.notif_id,
+        "userUuid": n.user_uuid,
+        "type": n.type,
+        "title": n.title,
+        "message": n.message,
+        "iconUrl": n.icon_url,
+        "actionButton": action_btn,
+        "data": data_payload,
+        "read": n.read,
+        "createdAt": n.created_at.isoformat() if n.created_at else "",
+    }
+
 @api_view(["GET", "POST"])
 @permission_classes([AllowAny])
 def pub_notifications_view(request):
     """
-    Enregistre et synchronise les notifications publicitaires (toutes sortes de notifications PUB).
+    Enregistre et synchronise les notifications publicitaires et système.
     """
     if request.method == "POST":
         notif = request.data.get("notification", request.data)
+        if isinstance(notif, dict):
+            notif_id = str(notif.get("id") or f"notif_{int(request.data.get('timestamp', 0))}")
+            user_uuid = str(notif.get("userUuid") or notif.get("targetUserUuid") or "")
+            notif_type = str(notif.get("type", "system"))
+            title = str(notif.get("title", ""))
+            message = str(notif.get("message", ""))
+            icon_url = str(notif.get("iconUrl", ""))
+            action_btn = notif.get("actionButton")
+            action_btn_str = json.dumps(action_btn) if action_btn else ""
+            data_obj = notif.get("data", {})
+            data_str = json.dumps(data_obj) if data_obj else ""
+            read_status = bool(notif.get("read", False))
+
+            try:
+                ExileNotification.objects.update_or_create(
+                    notif_id=notif_id,
+                    defaults={
+                        "user_uuid": user_uuid,
+                        "type": notif_type,
+                        "title": title,
+                        "message": message,
+                        "icon_url": icon_url,
+                        "action_button": action_btn_str,
+                        "data_payload": data_str,
+                        "read": read_status,
+                    }
+                )
+            except Exception:
+                pass
+
         existing = []
         if NOTIFICATIONS_FILE.exists():
             try:
@@ -201,7 +257,10 @@ def pub_notifications_view(request):
                     existing = json.load(f)
             except Exception:
                 existing = []
-        existing.insert(0, notif)
+        if isinstance(notif, dict):
+            existing.insert(0, notif)
+        elif isinstance(notif, list):
+            existing = notif + existing
         try:
             with open(NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
                 json.dump(existing[:100], f, ensure_ascii=False, indent=2)
@@ -210,6 +269,17 @@ def pub_notifications_view(request):
             return Response({"error": str(e)}, status=500)
 
     # GET
+    try:
+        user_uuid = request.query_params.get("userUuid", "")
+        qs = ExileNotification.objects.all()
+        if user_uuid:
+            from django.db.models import Q
+            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid=""))
+        if qs.exists():
+            return Response([serialize_notification(n) for n in qs[:60]])
+    except Exception:
+        pass
+
     if NOTIFICATIONS_FILE.exists():
         try:
             with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
@@ -217,6 +287,129 @@ def pub_notifications_view(request):
         except Exception:
             return Response([])
     return Response([])
+
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def notifications_view(request):
+    """
+    Point d'entrée universel pour les notifications cross-utilisateurs et système.
+    """
+    if request.method == "POST":
+        notifs = request.data.get("notifications", request.data)
+        if isinstance(notifs, dict):
+            notifs = [notifs]
+        if isinstance(notifs, list):
+            for item in notifs:
+                notif_id = str(item.get("id") or f"notif_{int(request.data.get('timestamp', 0))}")
+                if not notif_id:
+                    continue
+                user_uuid = str(item.get("userUuid") or item.get("targetUserUuid") or "")
+                notif_type = str(item.get("type", "system"))
+                title = str(item.get("title", ""))
+                message = str(item.get("message", ""))
+                icon_url = str(item.get("iconUrl", ""))
+                action_btn = item.get("actionButton")
+                action_btn_str = json.dumps(action_btn) if action_btn else ""
+                data_obj = item.get("data", {})
+                data_str = json.dumps(data_obj) if data_obj else ""
+                read_status = bool(item.get("read", False))
+
+                try:
+                    ExileNotification.objects.update_or_create(
+                        notif_id=notif_id,
+                        defaults={
+                            "user_uuid": user_uuid,
+                            "type": notif_type,
+                            "title": title,
+                            "message": message,
+                            "icon_url": icon_url,
+                            "action_button": action_btn_str,
+                            "data_payload": data_str,
+                            "read": read_status,
+                        }
+                    )
+                except Exception:
+                    pass
+            return Response({"success": True, "count": len(notifs)})
+        return Response({"error": "Données invalides"}, status=400)
+
+    # GET
+    try:
+        user_uuid = request.query_params.get("userUuid", "")
+        qs = ExileNotification.objects.all()
+        if user_uuid:
+            from django.db.models import Q
+            qs = qs.filter(Q(user_uuid=user_uuid) | Q(user_uuid=""))
+        if qs.exists():
+            return Response([serialize_notification(n) for n in qs[:100]])
+    except Exception:
+        pass
+
+    if NOTIFICATIONS_FILE.exists():
+        try:
+            with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
+                return Response(json.load(f))
+        except Exception:
+            return Response([])
+    return Response([])
+
+@api_view(["DELETE", "PATCH", "POST"])
+@permission_classes([AllowAny])
+def notification_detail_view(request, notif_id):
+    """
+    Supprime ou met à jour l'état d'une notification individuelle.
+    """
+    if request.method == "DELETE":
+        try:
+            ExileNotification.objects.filter(notif_id=notif_id).delete()
+        except Exception:
+            pass
+        if NOTIFICATIONS_FILE.exists():
+            try:
+                with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    data = [x for x in data if str(x.get("id")) != str(notif_id)]
+                    with open(NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
+                        json.dump(data, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
+        return Response({"success": True, "deleted": notif_id})
+
+    # PATCH / POST (marquer comme lue)
+    try:
+        ExileNotification.objects.filter(notif_id=notif_id).update(read=True)
+    except Exception:
+        pass
+    return Response({"success": True, "updated": notif_id})
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def notification_mark_all_read_view(request):
+    """
+    Marque toutes les notifications comme lues.
+    """
+    user_uuid = request.data.get("userUuid", "")
+    try:
+        qs = ExileNotification.objects.all()
+        if user_uuid:
+            qs = qs.filter(user_uuid=user_uuid)
+        qs.update(read=True)
+    except Exception:
+        pass
+
+    if NOTIFICATIONS_FILE.exists():
+        try:
+            with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                for item in data:
+                    item["read"] = True
+                with open(NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+        except Exception:
+            pass
+    return Response({"success": True})
 
 @api_view(["POST"])
 def upload_video_view(request):
