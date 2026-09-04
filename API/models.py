@@ -39,3 +39,22 @@ class PubliciteCampagne(models.Model):
 
     def __str__(self):
         return self.brand_name
+
+class ExileNotification(models.Model):
+    notif_id = models.CharField(max_length=120, unique=True, primary_key=True)
+    user_uuid = models.CharField(max_length=120, blank=True, default="")
+    type = models.CharField(max_length=50, default="system")
+    title = models.CharField(max_length=255)
+    message = models.TextField()
+    icon_url = models.TextField(blank=True, default="")
+    action_button = models.TextField(blank=True, default="") # JSON { label, actionUrl }
+    data_payload = models.TextField(blank=True, default="") # JSON
+    read = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "exile_notifications"
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.title
