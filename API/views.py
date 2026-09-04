@@ -39,6 +39,7 @@ def serialize_ad(c):
         "targetInterests": [x.strip() for x in c.target_interests.split(",") if x.strip()] if c.target_interests else [],
         "startDate": c.start_date,
         "endDate": c.end_date,
+        "status": getattr(c, 'status', None) or "active",
         "userUuid": c.user_uuid,
     }
 
