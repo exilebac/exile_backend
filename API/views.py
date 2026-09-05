@@ -100,8 +100,13 @@ def pub_annonces_view(request):
                     )
 
                 # 2. Sauvegarde miroir dans le fichier JSON pour redondance
-                with open(ADS_FILE, "w", encoding="utf-8") as f:
-                    json.dump(campaigns, f, ensure_ascii=False, indent=2)
+                # (le disque peut être en lecture seule en production : ne jamais
+                # faire échouer la requête si l'écriture miroir échoue)
+                try:
+                    with open(ADS_FILE, "w", encoding="utf-8") as f:
+                        json.dump(campaigns, f, ensure_ascii=False, indent=2)
+                except Exception:
+                    pass
 
                 return Response({"success": True, "count": len(campaigns)})
             except Exception as e:
