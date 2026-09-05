@@ -213,10 +213,34 @@ def get_signed_url(filename, expire=3600):
             return response.get("signed_url")
 
         return response
-
     except Exception as e:
-        print(
-            f"Erreur génération URL vidéo: {e}"
-        )
+        print(f"Erreur génération URL vidéo: {e}")
         return None
+
+def get_public_url(bucket_name, filename):
+    """
+    Retourne l'URL publique directe d'un fichier stocké dans Supabase Storage.
+    """
+    try:
+        res = supabase.storage.from_(bucket_name).get_public_url(filename)
+        if isinstance(res, str):
+            return res
+        if isinstance(res, dict) and "publicUrl" in res:
+            return res["publicUrl"]
+        return f"{settings.SUPABASE_URL}/storage/v1/object/public/{bucket_name}/{filename}"
+    except Exception:
+        return f"{settings.SUPABASE_URL}/storage/v1/object/public/{bucket_name}/{filename}"
+
+
+def upload_pub_media(file, is_video=False):
+    """
+    Upload un média publicitaire (image, GIF ou vidéo) dans le bon bucket Supabase et retourne son URL publique.
+    """
+    bucket_name = "Exile_videos" if is_video else "Exile_images"
+    if is_video:
+        res = upload_video(file)
+    else:
+        res = upload_file(file)
+    filename = res.get("filename")
+    return get_public_url(bucket_name, filename)
 

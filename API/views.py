@@ -4,7 +4,7 @@ import json
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
-from .services.supabase_service import upload_video, get_signed_url
+from .services.supabase_service import upload_video, get_signed_url, upload_pub_media
 from .models import PubliciteCampagne, ExileNotification
 
 ADS_FILE = Path(__file__).resolve().parent.parent / "exile_shared_ads.json"
@@ -182,13 +182,30 @@ def pub_inquiry_view(request):
         except Exception as e:
             return Response({"error": str(e)}, status=500)
 
-    if INQUIRIES_FILE.exists():
-        try:
-            with open(INQUIRIES_FILE, "r", encoding="utf-8") as f:
-                return Response(json.load(f))
-        except Exception:
-            return Response([])
-    return Response([])
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def pub_media_upload_view(request):
+    """
+    Endpoint pour uploader des médias publicitaires (GIF, Image, Vidéo, Logo) directement
+    vers les buckets Supabase 'Exile_videos' ou 'Exile_images' et renvoyer l'URL publique HTTPS.
+    """
+    file = request.FILES.get("file")
+    if not file:
+        return Response({"error": "Aucun fichier fourni"}, status=400)
+
+    content_type = getattr(file, "content_type", "") or ""
+    is_video = content_type.startswith("video/") or file.name.lower().endswith((".mp4", ".webm", ".mov", ".mkv"))
+
+    try:
+        public_url = upload_pub_media(file, is_video=is_video)
+        return Response({
+            "success": True,
+            "url": public_url,
+            "filename": file.name,
+            "isVideo": is_video,
+        })
+    except Exception as e:
+        return Response({"error": f"Erreur lors de l'upload Supabase: {str(e)}"}, status=500)
 
 NOTIFICATIONS_FILE = Path(__file__).resolve().parent.parent / "exile_shared_notifications.json"
 
