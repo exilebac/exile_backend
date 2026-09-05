@@ -55,7 +55,15 @@ def pub_annonces_view(request):
         if isinstance(campaigns, list):
             try:
                 # 1. Sauvegarde dans la table de base de données
+                ad_ids = [str(item.get("id") or "") for item in campaigns if isinstance(item, dict) and item.get("id")]
+                if ad_ids:
+                    PubliciteCampagne.objects.exclude(ad_id__in=ad_ids).delete()
+                else:
+                    PubliciteCampagne.objects.all().delete()
+
                 for item in campaigns:
+                    if not isinstance(item, dict):
+                        continue
                     ad_id = str(item.get("id") or "")
                     if not ad_id:
                         continue
@@ -100,8 +108,6 @@ def pub_annonces_view(request):
                     )
 
                 # 2. Sauvegarde miroir dans le fichier JSON pour redondance
-                # (le disque peut être en lecture seule en production : ne jamais
-                # faire échouer la requête si l'écriture miroir échoue)
                 try:
                     with open(ADS_FILE, "w", encoding="utf-8") as f:
                         json.dump(campaigns, f, ensure_ascii=False, indent=2)
@@ -118,17 +124,24 @@ def pub_annonces_view(request):
         db_ads = PubliciteCampagne.objects.all()
         if db_ads.exists():
             return Response([serialize_ad(c) for c in db_ads])
+        if ADS_FILE.exists():
+            try:
+                with open(ADS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, list):
+                        return Response(data)
+            except Exception:
+                pass
+        return Response([])
     except Exception:
-        pass
-
-    # Fallback fichier JSON si la DB est vide
-    if ADS_FILE.exists():
-        try:
-            with open(ADS_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                return Response(data if isinstance(data, list) else [])
-        except Exception:
-            return Response([])
+        # Fallback fichier JSON si la DB a une exception
+        if ADS_FILE.exists():
+            try:
+                with open(ADS_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    return Response(data if isinstance(data, list) else [])
+            except Exception:
+                return Response([])
     return Response([])
 
 INQUIRIES_FILE = Path(__file__).resolve().parent.parent / "exile_shared_inquiries.json"
@@ -142,6 +155,14 @@ def pub_click_view(request):
     ad_id = request.data.get("ad_id")
     if not ad_id:
         return Response({"error": "ad_id requis"}, status=400)
+
+    try:
+        camp = PubliciteCampagne.objects.filter(ad_id=ad_id).first()
+        if camp:
+            camp.clicks += 1
+            camp.save(update_fields=["clicks"])
+    except Exception:
+        pass
 
     if ADS_FILE.exists():
         try:
@@ -164,23 +185,76 @@ def pub_click_view(request):
 def pub_inquiry_view(request):
     """
     Enregistre ou récupère les demandes publicitaires.
+    Supporte la réception d'une demande unique ou la synchronisation de la liste entière.
     """
     if request.method == "POST":
-        inquiry = request.data
-        existing = []
-        if INQUIRIES_FILE.exists():
-            try:
-                with open(INQUIRIES_FILE, "r", encoding="utf-8") as f:
-                    existing = json.load(f)
-            except Exception:
-                existing = []
-        existing.insert(0, inquiry)
+        data = request.data
+        if isinstance(data, dict) and "inquiries" in data and isinstance(data["inquiries"], list):
+            existing = data["inquiries"]
+        else:
+            inquiry = data
+            existing = []
+            if INQUIRIES_FILE.exists():
+                try:
+                    with open(INQUIRIES_FILE, "r", encoding="utf-8") as f:
+                        existing = json.load(f)
+                except Exception:
+                    existing = []
+            existing.insert(0, inquiry)
         try:
             with open(INQUIRIES_FILE, "w", encoding="utf-8") as f:
                 json.dump(existing, f, ensure_ascii=False, indent=2)
-            return Response({"success": True})
+            return Response({"success": True, "count": len(existing)})
         except Exception as e:
             return Response({"error": str(e)}, status=500)
+
+CONFIG_FILE = Path(__file__).resolve().parent.parent / "exile_shared_pub_config.json"
+
+@api_view(["GET", "POST"])
+@permission_classes([AllowAny])
+def pub_config_view(request):
+    """
+    Endpoint centralisé pour le mot de passe, code PIN et logo de la plateforme PUB.
+    Tous les appareils lisent et écrivent sur ce même endpoint.
+    """
+    default_config = {
+        "admin_pin": "8899",
+        "admin_key": "AdminExile2026!",
+        "platform_logo": ""
+    }
+
+    if request.method == "POST":
+        data = request.data
+        cfg = default_config.copy()
+        if CONFIG_FILE.exists():
+            try:
+                with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                    cfg.update(json.load(f))
+            except Exception:
+                pass
+        if "admin_pin" in data and str(data["admin_pin"]).strip():
+            cfg["admin_pin"] = str(data["admin_pin"]).strip()
+        if "admin_key" in data and str(data["admin_key"]).strip():
+            cfg["admin_key"] = str(data["admin_key"]).strip()
+        if "platform_logo" in data:
+            cfg["platform_logo"] = str(data["platform_logo"]).strip()
+
+        try:
+            with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+                json.dump(cfg, f, ensure_ascii=False, indent=2)
+            return Response({"success": True, "config": cfg})
+        except Exception as e:
+            return Response({"error": str(e)}, status=500)
+
+    # GET
+    if CONFIG_FILE.exists():
+        try:
+            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+                default_config.update(saved)
+        except Exception:
+            pass
+    return Response(default_config)
 
 @api_view(["POST"])
 @permission_classes([AllowAny])

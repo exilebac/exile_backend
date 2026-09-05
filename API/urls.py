@@ -26,6 +26,7 @@ urlpatterns = [
     path('pub/annonces/click/', __import__('API.views', fromlist=['pub_click_view']).pub_click_view, name='pub_click'),
     path('pub/annonces/upload/', __import__('API.views', fromlist=['pub_media_upload_view']).pub_media_upload_view, name='pub_media_upload'),
     path('pub/annonces/inquiry/', __import__('API.views', fromlist=['pub_inquiry_view']).pub_inquiry_view, name='pub_inquiry'),
+    path('pub/config/', __import__('API.views', fromlist=['pub_config_view']).pub_config_view, name='pub_config'),
     path('pub/annonces/notifications/', __import__('API.views', fromlist=['pub_notifications_view']).pub_notifications_view, name='pub_notifications'),
     path('notifications/', __import__('API.views', fromlist=['notifications_view']).notifications_view, name='notifications'),
     path('notifications/<str:notif_id>/', __import__('API.views', fromlist=['notification_detail_view']).notification_detail_view, name='notification_detail'),
