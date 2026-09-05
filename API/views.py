@@ -151,6 +151,7 @@ INQUIRIES_FILE = Path(__file__).resolve().parent.parent / "exile_shared_inquirie
 def pub_click_view(request):
     """
     Enregistre un clic sur une publicité identifiée par l'UUID de l'utilisateur.
+    Met à jour le nombre de clics et réévalue le montant dépensé.
     """
     ad_id = request.data.get("ad_id")
     if not ad_id:
@@ -160,7 +161,10 @@ def pub_click_view(request):
         camp = PubliciteCampagne.objects.filter(ad_id=ad_id).first()
         if camp:
             camp.clicks += 1
-            camp.save(update_fields=["clicks"])
+            if camp.target_views > 0:
+                calc_spent = round(float(camp.budget) * min(1.0, float(camp.impressions) / float(camp.target_views)), 2)
+                camp.spent = max(float(camp.spent), calc_spent)
+            camp.save(update_fields=["clicks", "spent"])
     except Exception:
         pass
 
@@ -172,6 +176,58 @@ def pub_click_view(request):
                 for a in ads:
                     if a.get("id") == ad_id:
                         a["clicks"] = a.get("clicks", 0) + 1
+                        t_views = int(a.get("targetViews", 10000) or 10000)
+                        b_val = float(a.get("budget", 1000) or 1000)
+                        if t_views > 0:
+                            calc_spent = round(b_val * min(1.0, float(a.get("impressions", 0)) / float(t_views)), 2)
+                            a["spent"] = max(float(a.get("spent", 0) or 0), calc_spent)
+                        break
+                with open(ADS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(ads, f, ensure_ascii=False, indent=2)
+                return Response({"success": True})
+        except Exception as e:
+            return Response({"error": str(e)}, status=500)
+    return Response({"success": True})
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def pub_impression_view(request):
+    """
+    Enregistre une impression (vue) sur une publicité.
+    Met à jour les impressions, le montant dépensé au prorata, et clôture la campagne si l'objectif est atteint.
+    """
+    ad_id = request.data.get("ad_id")
+    if not ad_id:
+        return Response({"error": "ad_id requis"}, status=400)
+
+    try:
+        camp = PubliciteCampagne.objects.filter(ad_id=ad_id).first()
+        if camp:
+            camp.impressions += 1
+            if camp.target_views > 0:
+                calc_spent = round(float(camp.budget) * min(1.0, float(camp.impressions) / float(camp.target_views)), 2)
+                camp.spent = max(float(camp.spent), calc_spent)
+                if camp.impressions >= camp.target_views:
+                    camp.status = "ended"
+            camp.save(update_fields=["impressions", "spent", "status"])
+    except Exception:
+        pass
+
+    if ADS_FILE.exists():
+        try:
+            with open(ADS_FILE, "r", encoding="utf-8") as f:
+                ads = json.load(f)
+            if isinstance(ads, list):
+                for a in ads:
+                    if a.get("id") == ad_id:
+                        a["impressions"] = a.get("impressions", 0) + 1
+                        t_views = int(a.get("targetViews", 10000) or 10000)
+                        b_val = float(a.get("budget", 1000) or 1000)
+                        if t_views > 0:
+                            calc_spent = round(b_val * min(1.0, float(a["impressions"]) / float(t_views)), 2)
+                            a["spent"] = max(float(a.get("spent", 0) or 0), calc_spent)
+                            if a["impressions"] >= t_views:
+                                a["status"] = "ended"
                         break
                 with open(ADS_FILE, "w", encoding="utf-8") as f:
                     json.dump(ads, f, ensure_ascii=False, indent=2)

@@ -24,6 +24,7 @@ urlpatterns = [
     path('conversations/', include('conversations.urls')),
     path('pub/annonces/', __import__('API.views', fromlist=['pub_annonces_view']).pub_annonces_view, name='pub_annonces'),
     path('pub/annonces/click/', __import__('API.views', fromlist=['pub_click_view']).pub_click_view, name='pub_click'),
+    path('pub/annonces/impression/', __import__('API.views', fromlist=['pub_impression_view']).pub_impression_view, name='pub_impression'),
     path('pub/annonces/upload/', __import__('API.views', fromlist=['pub_media_upload_view']).pub_media_upload_view, name='pub_media_upload'),
     path('pub/annonces/inquiry/', __import__('API.views', fromlist=['pub_inquiry_view']).pub_inquiry_view, name='pub_inquiry'),
     path('pub/config/', __import__('API.views', fromlist=['pub_config_view']).pub_config_view, name='pub_config'),
