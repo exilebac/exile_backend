@@ -93,6 +93,7 @@ def upload_video(file, filename=None):
                 file_content,
                 {
                     "content-type": content_type,
+                    "cache-control": "31536000, immutable",
                     "upsert": "false",
                 },
             )
@@ -168,6 +169,7 @@ def upload_file(file, filename=None):
                 file_content,
                 {
                     "content-type": content_type,
+                    "cache-control": "31536000, immutable",
                     "upsert": "false",
                 },
             )
