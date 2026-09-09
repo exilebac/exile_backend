@@ -28,7 +28,7 @@ DEBUG = env("DEBUG")
 
 ALLOWED_HOSTS = env.list(
     "ALLOWED_HOSTS",
-    default=["localhost", "127.0.0.1", "exile-backend-9q6o.onrender.com"]
+    default=["*", "localhost", "127.0.0.1", ".trycloudflare.com", "exile-backend-9q6o.onrender.com"]
 )
 
 # Taille maximale d'envoi pour les fichiers multimédias publicitaires (GIF, Vidéos, etc.) : 50 Mo
@@ -89,7 +89,21 @@ CORS_ALLOWED_ORIGINS = [
     "https://exoe-9vi19nbq0-exile-team1.vercel.app",
 ]
 
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://.*\.trycloudflare\.com$",
+    r"^http://192\.168\.\d+\.\d+(:\d+)?$",
+    r"^http://10\.\d+\.\d+\.\d+(:\d+)?$",
+]
+
 CORS_ALLOW_CREDENTIALS = True
+
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "x-vault-request",
+    "x-vault-token",
+    "x-device-name",
+]
 
 
 # ============================================================
@@ -113,6 +127,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
 
     "rest_framework",
+    "rest_framework_simplejwt.token_blacklist",
     "channels",
 
     "users",
@@ -165,6 +180,7 @@ MIDDLEWARE = [
     "django.middleware.csrf.CsrfViewMiddleware",
 
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "API.middleware.UserActivityMiddleware",
 
     "django.contrib.messages.middleware.MessageMiddleware",
 
@@ -184,6 +200,11 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": (
         "rest_framework.permissions.IsAuthenticated",
     ),
+
+    "DEFAULT_THROTTLE_RATES": {
+        'sensitive_actions': '5/minute',  # 5 essais max par minute
+        'login': '10/minute',             # 10 essais max par minute
+    },
 
     "DEFAULT_SCHEMA_CLASS":
         "drf_spectacular.openapi.AutoSchema",
@@ -321,3 +342,17 @@ USE_TZ = True
 # ============================================================
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+
+# ============================================================
+# EMAIL / RESEND CONFIGURATION
+# ============================================================
+
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "re_LffRShMQ_3RSMcAvwbXSaCGiDSoxW3r6Q")
+EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+EMAIL_HOST = "smtp.resend.com"
+EMAIL_PORT = 587
+EMAIL_USE_TLS = True
+EMAIL_HOST_USER = "resend"
+EMAIL_HOST_PASSWORD = RESEND_API_KEY
+DEFAULT_FROM_EMAIL = "Exile Platform <onboarding@resend.dev>"

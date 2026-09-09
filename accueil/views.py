@@ -330,10 +330,25 @@ class VideoViewSet(viewsets.ModelViewSet):
                 )
                 stored_cover = cover_result["filename"]
 
+            video_title = request.data.get("title", "Vidéo sans titre")
+            video_description = request.data.get("description", "")
+
+            # Modération automatique via X-Vault (Mots-clés interdits & Mode strict)
+            try:
+                from API.views import SYSTEM_SETTINGS, check_banned_keywords
+                is_banned, matched_kw = check_banned_keywords(f"{video_title} {video_description}")
+                strict_mode = SYSTEM_SETTINGS.get("strictApprovalMode", False)
+                
+                # Si mot-clé banni ou mode d'approbation stricte activé, la vidéo est créée privée / en attente d'approbation
+                if is_banned or strict_mode:
+                    is_public = False
+            except Exception as mod_err:
+                print(f"[Moderation Warning] {mod_err}")
+
             video = Video.objects.create(
                 owner=request.user,
-                title=request.data.get("title", "Vidéo sans titre"),
-                description=request.data.get("description", ""),
+                title=video_title,
+                description=video_description,
                 file=stored_filename,
                 cover=stored_cover,
                 is_public=is_public,

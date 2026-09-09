@@ -59,6 +59,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         'status': 'online',
                     }
                 )
+                from API.vault_consumers import register_user_online
+                register_user_online(str(user.id))
             except Exception:
                 pass
 
@@ -75,6 +77,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         'status': 'offline',
                     }
                 )
+                from API.vault_consumers import unregister_user_offline
+                unregister_user_offline(str(self.user.id))
             await self.channel_layer.group_discard(
                 self.room_group_name,
                 self.channel_name

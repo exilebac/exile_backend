@@ -143,7 +143,76 @@ class CustomTokenObtainPairSerializer(TokenObtainPairSerializer):
 
         if user and user.check_password(password):
             if not user.is_active:
-                raise serializers.ValidationError({"detail": "Ce compte est désactivé."})
+                from API.models import VaultSuspension
+                active_susp = VaultSuspension.objects.filter(user_id=str(user.id), is_active=True).first()
+                if active_susp:
+                    until_formatted = active_susp.suspended_until.strftime("%d/%m/%Y à %H:%M") if active_susp.suspended_until else None
+                    if active_susp.duration == "permanent" or not until_formatted:
+                        reason_txt = active_susp.reason or "Non-respect répété des règles de la plateforme."
+                        raise serializers.ValidationError({
+                            "detail": f"[COMPTE BANNI DEFINITIVEMENT] : Votre compte a fait l'objet d'un bannissement définitif. Motif : {reason_txt}"
+                        })
+                    else:
+                        reason_txt = active_susp.reason or "Non-respect des règles de la communauté."
+                        raise serializers.ValidationError({
+                            "detail": f"[COMPTE SUSPENDU] : Votre compte est suspendu temporairement jusqu'au {until_formatted}. Motif : {reason_txt}"
+                        })
+                else:
+                    raise serializers.ValidationError({
+                        "detail": "[COMPTE DESACTIVE] : Compte désactivé par l'administration EXILE. Veuillez contacter le support."
+                    })
+
+            profil = getattr(user, 'profil', None)
+            if profil and profil.two_factor_enabled:
+                import jwt
+                import secrets
+                import datetime
+                from django.conf import settings
+                from django.core.mail import send_mail
+
+                temp_payload = {
+                    'user_id': user.id,
+                    'type': '2fa_temp',
+                    'exp': int((timezone.now() + datetime.timedelta(minutes=10)).timestamp())
+                }
+                session_temp = jwt.encode(temp_payload, settings.SECRET_KEY, algorithm='HS256')
+                if isinstance(session_temp, bytes):
+                    session_temp = session_temp.decode('utf-8')
+
+                if profil.two_factor_method == 'email':
+                    otp = f"{secrets.randbelow(1000000):06d}"
+                    profil.two_factor_temp_otp = otp
+                    profil.two_factor_temp_created = timezone.now()
+                    profil.save(update_fields=['two_factor_temp_otp', 'two_factor_temp_created'])
+
+                    if user.email and '@' in user.email:
+                        try:
+                            subject = "🔐 Votre code de vérification Exile (2FA)"
+                            message = (
+                                f"Bonjour {user.full_name or user.username},\n\n"
+                                f"Voici votre code de sécurité à 6 chiffres pour vous connecter à votre compte Exile :\n\n"
+                                f"      👉 {otp} 👈\n\n"
+                                "Ce code est valable pendant 10 minutes. Ne le partagez avec personne.\n\n"
+                                "— L'équipe Exile"
+                            )
+                            from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'onboarding@resend.dev')
+                            send_mail(subject, message, from_email, [user.email], fail_silently=True)
+                        except Exception:
+                            pass
+
+                email = user.email or ""
+                masked_email = ""
+                if '@' in email:
+                    parts = email.split('@')
+                    prefix = parts[0][:2] if len(parts[0]) >= 2 else parts[0]
+                    masked_email = f"{prefix}***@{parts[1]}"
+
+                return {
+                    'requires_2fa': True,
+                    'session_temp': session_temp,
+                    'two_factor_method': profil.two_factor_method,
+                    'email_masked': masked_email,
+                }
 
             refresh = self.get_token(user)
             user.last_login_time = timezone.now()

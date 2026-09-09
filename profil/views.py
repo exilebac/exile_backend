@@ -139,6 +139,56 @@ class ProfilViewSet(viewsets.ModelViewSet):
                 profil.website = request.data.get('website')
                 profil.save(update_fields=['website'])
 
+            if 'who_can_contact' in request.data:
+                wcc = request.data.get('who_can_contact')
+                if wcc in ['everyone', 'followers', 'verified_pro', 'nobody']:
+                    profil.who_can_contact = wcc
+                    profil.save(update_fields=['who_can_contact'])
+
+            if 'is_online_visible' in request.data:
+                profil.is_online_visible = bool(request.data.get('is_online_visible'))
+                profil.save(update_fields=['is_online_visible'])
+
+            if 'profile_visibility' in request.data:
+                pv = request.data.get('profile_visibility')
+                if pv in ['public', 'members', 'private']:
+                    profil.profile_visibility = pv
+                    profil.save(update_fields=['profile_visibility'])
+
+            if 'two_factor_enabled' in request.data:
+                profil.two_factor_enabled = bool(request.data.get('two_factor_enabled'))
+                profil.save(update_fields=['two_factor_enabled'])
+
+            if 'notif_email' in request.data:
+                profil.notif_email = bool(request.data.get('notif_email'))
+                profil.save(update_fields=['notif_email'])
+
+            if 'notif_push' in request.data:
+                profil.notif_push = bool(request.data.get('notif_push'))
+                profil.save(update_fields=['notif_push'])
+
+            if 'notif_in_app' in request.data:
+                profil.notif_in_app = bool(request.data.get('notif_in_app'))
+                profil.save(update_fields=['notif_in_app'])
+
+            if 'notif_frequency' in request.data:
+                nfreq = request.data.get('notif_frequency')
+                if nfreq in ['immediate', 'daily', 'weekly']:
+                    profil.notif_frequency = nfreq
+                    profil.save(update_fields=['notif_frequency'])
+
+            if 'language' in request.data:
+                lang = request.data.get('language')
+                if lang:
+                    profil.language = lang
+                    profil.save(update_fields=['language'])
+
+            if 'timezone' in request.data:
+                tz = request.data.get('timezone')
+                if tz:
+                    profil.timezone = tz
+                    profil.save(update_fields=['timezone'])
+
             profil.refresh_from_db()
 
         serializer = self.get_serializer(profil, context={'request': request})

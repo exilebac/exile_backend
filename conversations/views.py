@@ -34,6 +34,35 @@ class ConversationViewSet(viewsets.ModelViewSet):
         participant_id = serializer.validated_data['participant_id']
         initial_message = serializer.validated_data.get('initial_message', '')
         
+        # 1. Vérifier si l'un des utilisateurs est bloqué
+        try:
+            from blocked.models import BlockedUser
+            if BlockedUser.objects.filter(blocker_id=participant_id, blocked=request.user).exists():
+                return Response({"error": "Vous ne pouvez pas contacter cet utilisateur."}, status=status.HTTP_403_FORBIDDEN)
+            if BlockedUser.objects.filter(blocker=request.user, blocked_id=participant_id).exists():
+                return Response({"error": "Vous avez bloqué cet utilisateur. Débloquez-le d'abord pour le contacter."}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            pass
+
+        # 2. Vérifier les permissions de contact (Qui peut me contacter ?)
+        try:
+            from profil.models import Profil
+            target_profile = Profil.objects.filter(user_id=participant_id).first()
+            if target_profile:
+                wcc = getattr(target_profile, 'who_can_contact', 'everyone')
+                if wcc == 'nobody':
+                    return Response({"error": "Cet utilisateur n'accepte pas de messages privés."}, status=status.HTTP_403_FORBIDDEN)
+                elif wcc == 'followers':
+                    from abonnement.models import Abonnement
+                    is_follower = Abonnement.objects.filter(user=request.user, professionnel_id=participant_id).exists()
+                    if not is_follower:
+                        return Response({"error": "Cet utilisateur n'accepte que les messages de ses abonnés."}, status=status.HTTP_403_FORBIDDEN)
+                elif wcc == 'verified_pro':
+                    if not (getattr(request.user, 'profession', None) or getattr(request.user, 'is_staff', False)):
+                        return Response({"error": "Cet utilisateur n'accepte que les messages de professionnels vérifiés."}, status=status.HTTP_403_FORBIDDEN)
+        except Exception:
+            pass
+
         # Check if conversation already exists between these users
         existing = Conversation.objects.filter(participants=request.user).filter(
             participants__id=participant_id
