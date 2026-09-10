@@ -6,6 +6,8 @@ from django.contrib.auth import get_user_model
 from .models import Abonnement, Favoris
 from .serializers import AbonnementSerializer, FavorisSerializer
 from accueil.models import Video
+from accueil.serializers import VideoSerializer
+from profil.models import Profil
 
 User = get_user_model()
 
@@ -15,7 +17,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        return Abonnement.objects.filter(user=user)
+        return Abonnement.objects.filter(user=user).select_related('professionnel', 'professionnel__profil')
 
     def perform_create(self, serializer):
         serializer.save(user=self.request.user)
@@ -45,48 +47,298 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 Abonnement.objects.create(user=request.user, professionnel=target_user)
                 is_subscribed = True
 
-            count = Abonnement.objects.filter(professionnel=target_user).count()
+            subscribers_count = Abonnement.objects.filter(professionnel=target_user).count()
 
         return Response({
             "is_subscribed": is_subscribed,
-            "subscribers_count": count,
+            "subscribers_count": subscribers_count,
             "professionnel_id": target_user.id
+        })
+
+    @action(detail=False, methods=['post'], url_path='toggle_notifications')
+    def toggle_notifications(self, request):
+        """
+        Active ou désactive les notifications pour un professionnel abonné.
+        """
+        professionnel_id = request.data.get('professionnel_id') or request.data.get('user_id')
+        if not professionnel_id:
+            return Response({"error": "Identifiant du professionnel requis."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sub = Abonnement.objects.filter(user=request.user, professionnel_id=professionnel_id).first()
+        if not sub:
+            return Response({"error": "Vous n'êtes pas abonné à ce professionnel."}, status=status.HTTP_404_NOT_FOUND)
+
+        sub.notifications_enabled = not sub.notifications_enabled
+        sub.save(update_fields=['notifications_enabled'])
+
+        return Response({
+            "notifications_enabled": sub.notifications_enabled,
+            "professionnel_id": int(professionnel_id)
+        })
+
+    @action(detail=False, methods=['post'], url_path='toggle_vip')
+    def toggle_vip(self, request):
+        """
+        Abonnement VIP / soutien exclusif pour un professionnel.
+        """
+        professionnel_id = request.data.get('professionnel_id')
+        vip_tier = request.data.get('vip_tier', 'VIP Member')
+        if not professionnel_id:
+            return Response({"error": "Identifiant du professionnel requis."}, status=status.HTTP_400_BAD_REQUEST)
+
+        sub, created = Abonnement.objects.get_or_create(user=request.user, professionnel_id=professionnel_id)
+        sub.is_vip = not sub.is_vip
+        if sub.is_vip:
+            sub.vip_tier = vip_tier
+        else:
+            sub.vip_tier = ''
+        sub.save(update_fields=['is_vip', 'vip_tier'])
+
+        return Response({
+            "is_vip": sub.is_vip,
+            "vip_tier": sub.vip_tier,
+            "professionnel_id": int(professionnel_id)
+        })
+
+    @action(detail=False, methods=['get'], url_path='stats')
+    def stats(self, request):
+        """
+        Retourne le nombre d'abonnés (moun ki swiv ou) et le nombre d'abonnements (moun ou swiv).
+        """
+        following_count = Abonnement.objects.filter(user=request.user).count()
+        subscribers_count = Abonnement.objects.filter(professionnel=request.user).count()
+        return Response({
+            "following_count": following_count,
+            "subscribers_count": subscribers_count
         })
 
     @action(detail=False, methods=['get'], url_path='subscribers')
     def subscribers(self, request):
-        """Retourne la liste des abonnés de l'utilisateur connecté"""
-        from profil.models import Profil
-        try:
-            user_profile = Profil.objects.get(user=request.user)
-            subscribers_count = Abonnement.objects.filter(professionnel=request.user).count()
-            return Response({
-                'count': subscribers_count,
-                'subscribers': list(Abonnement.objects.filter(professionnel=request.user).values_list('user__username', flat=True))
+        """
+        Retourne la liste détaillée des abonnés de l'utilisateur connecté.
+        """
+        subs = Abonnement.objects.filter(professionnel=request.user).select_related('user', 'user__profil')
+        data = []
+        for s in subs:
+            p = getattr(s.user, 'profil', None)
+            data.append({
+                "id": s.user.id,
+                "username": s.user.username,
+                "name": f"{p.first_name or ''} {p.last_name or ''}".strip() if p else s.user.get_full_name() or s.user.username,
+                "avatar": p.photo.url if (p and p.photo) else None,
+                "profession": getattr(p, 'profession', 'Membre') if p else 'Membre',
+                "subscribed_at": s.created_at
             })
-        except Profil.DoesNotExist:
-            return Response({'count': 0, 'subscribers': []})
+        return Response({
+            'count': len(data),
+            'results': data
+        })
+
+    @action(detail=False, methods=['get'], url_path='suggestions')
+    def suggestions(self, request):
+        """
+        Suggère des professionnels populaires à suivre si l'utilisateur en a peu ou cherche à découvrir.
+        """
+        user_abonnements = Abonnement.objects.filter(user=request.user).values_list('professionnel_id', flat=True)
+        # Trouver des profils pro avec le plus de vidéos ou récents
+        suggested_users = User.objects.exclude(id=request.user.id).exclude(id__in=user_abonnements).filter(profil__isnull=False)[:8]
+        data = []
+        for u in suggested_users:
+            p = getattr(u, 'profil', None)
+            subs_cnt = Abonnement.objects.filter(professionnel=u).count()
+            videos_cnt = Video.objects.filter(owner=u, is_public=True).count()
+            data.append({
+                "id": u.id,
+                "username": u.username,
+                "name": f"{p.first_name or ''} {p.last_name or ''}".strip() if p else u.get_full_name() or u.username,
+                "avatar": p.photo.url if (p and p.photo) else None,
+                "profession": getattr(p, 'profession', 'Professionnel') if p else 'Professionnel',
+                "speciality": getattr(p, 'specialite', '') if p else '',
+                "subscribers_count": subs_cnt,
+                "videos_count": videos_cnt
+            })
+        return Response(data)
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def initier_paiement(self, request):
+        """
+        Inisye yon peman $20 sou PGecom pou paserèl MonCash, Natcash ak Kat Kredi.
+        """
+        user = request.user
+        montant = request.data.get('montant', 20.00)
+        id_koman = request.data.get('id_koman') or f"PREMIUM_{user.id}_{int(timezone.now().timestamp())}"
+        email = request.data.get('email') or user.email
+
+        if not email:
+            return Response(
+                {"error": "Yon adrès imel valab obligatwa pou inisye peman an."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        return_url = f"{getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app')}/pro/settings?payment=success&order_id={id_koman}"
+        cancel_url = f"{getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app')}/pro/settings?payment=cancelled"
+        callback_url = getattr(settings, 'BACKEND_WEBHOOK_URL', '') or f"{request.scheme}://{request.get_host()}/api/v1/abonnement/abonnements/pgecom_webhook/"
+
+        pgecom_payload = {
+            "amount": float(montant),
+            "currency": "USD",
+            "order_id": str(id_koman),
+            "customer_email": email,
+            "customer_name": user.get_full_name() or user.username,
+            "description": "Abonnement EXILE PRO Premium ($20/mois)",
+            "return_url": return_url,
+            "cancel_url": cancel_url,
+            "callback_url": callback_url,
+            "custom_data": {
+                "user_id": user.id,
+                "plan": "PRO_PREMIUM"
+            }
+        }
+
+        headers = {
+            "Authorization": f"Bearer {getattr(settings, 'PGECOM_SECRET_KEY', '')}",
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+        }
+
+        try:
+            pgecom_response = requests.post(
+                f"{getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com/api/v1')}/payments",
+                json=pgecom_payload,
+                headers=headers,
+                timeout=25
+            )
+
+            res_data = pgecom_response.json()
+
+            if pgecom_response.status_code in [200, 201] and (res_data.get("status") in ["success", True] or "payment_url" in res_data or "data" in res_data):
+                payment_url = res_data.get("payment_url") or res_data.get("data", {}).get("payment_url") or res_data.get("url")
+                
+                return Response({
+                    "success": True,
+                    "payment_url": payment_url,
+                    "order_id": id_koman,
+                    "message": "Peman inisye avèk siksè."
+                }, status=status.HTTP_200_OK)
+            else:
+                return Response({
+                    "success": False,
+                    "error": res_data.get("message") or res_data.get("error") or "Erè pandan inisyasyon peman an sou PGecom.",
+                    "details": res_data
+                }, status=status.HTTP_400_BAD_REQUEST)
+
+        except requests.exceptions.RequestException as req_err:
+            return Response({
+                "success": False,
+                "error": "Enposib pou kontakte paserèl peman PGecom. Verifye koneksyon an.",
+                "details": str(req_err)
+            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.AllowAny], authentication_classes=[])
+    def pgecom_webhook(self, request):
+        """
+        Webhook PGecom rele an background pou konfime peman MonCash / Natcash / Kat.
+        authentication_classes=[] retire nèt tès sesyon ak CSRF pou endpoint sa a.
+        """
+        payload = request.data
+        payment_status = payload.get("status")
+        custom_data = payload.get("custom_data", {})
+        user_id = custom_data.get("user_id") or payload.get("user_id")
+
+        if payment_status in ["success", "completed", "paid"]:
+            with transaction.atomic():
+                target_user = User.objects.filter(pk=user_id).first() if user_id else None
+                if target_user:
+                    profil = getattr(target_user, 'profil', None)
+                    if profil:
+                        profil.is_pro = True
+                        profil.plan = "PRO_20"
+                        profil.save(update_fields=['is_pro', 'plan'])
+
+                    try:
+                        from API.models import ExileNotification
+                        import uuid
+                        ExileNotification.objects.create(
+                            notif_id=f"notif_premium_{target_user.id}_{uuid.uuid4().hex[:6]}",
+                            user_uuid=str(target_user.id),
+                            type="premium_activated",
+                            title="⭐ Felisitasyon ! Kont Premium ou aktive",
+                            message="Peman $20 ou a valide avèk siksè. Ou gen aksè a tout avantaj EXILE PRO kounye a !",
+                            action_button=json.dumps({"label": "Wè paramèt yo", "actionUrl": "/pro/settings"})
+                        )
+                    except Exception as e:
+                        print(f"[Webhook Notification Warning] {e}")
+
+            return Response({"status": "received", "message": "Peman valide ak siksè"}, status=status.HTTP_200_OK)
+
+        return Response({"status": "ignored", "message": "Tranzaksyon pa valide oswa anile"}, status=status.HTTP_200_OK)
+
+
 
 class FavorisViewSet(viewsets.ModelViewSet):
     serializer_class = FavorisSerializer
     permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
-        user = self.request.user
-        return Favoris.objects.filter(user=user)
+        return Favoris.objects.filter(user=self.request.user).select_related('video', 'video__owner', 'video__owner__profil').order_by('-created_at')
 
-# Feed (Tous)
+    @action(detail=False, methods=['post'], url_path='toggle')
+    def toggle(self, request):
+        """
+        Bascule atomique d'une vidéo en favori.
+        """
+        video_id = request.data.get('video_id')
+        if not video_id:
+            return Response({"error": "video_id requis."}, status=status.HTTP_400_BAD_REQUEST)
+
+        video = Video.objects.filter(pk=video_id).first()
+        if not video:
+            return Response({"error": "Vidéo introuvable."}, status=status.HTTP_404_NOT_FOUND)
+
+        fav = Favoris.objects.filter(user=request.user, video=video).first()
+        if fav:
+            fav.delete()
+            is_favorite = False
+        else:
+            Favoris.objects.create(user=request.user, video=video)
+            is_favorite = True
+
+        return Response({
+            "is_favorite": is_favorite,
+            "video_id": video.id
+        })
+
+
 class FeedViewSet(viewsets.ViewSet):
     permission_classes = [permissions.IsAuthenticated]
 
     @action(detail=False, methods=['get'])
     def tous(self, request):
+        """
+        Retourne le fil réel complet des vidéos publiées par les professionnels auxquels l'utilisateur est abonné.
+        Prend en charge le filtrage par profession / catégorie.
+        """
         user = request.user
-        abonnements = Abonnement.objects.filter(user=user).values_list('professionnel', flat=True)
-        videos = Video.objects.filter(owner__in=abonnements, is_public=True)
-        favoris = Favoris.objects.filter(user=user)
+        professionnel_ids = list(Abonnement.objects.filter(user=user).values_list('professionnel_id', flat=True))
+        
+        category = request.query_params.get('category', '').strip()
+        profession = request.query_params.get('profession', '').strip()
+        creator_id = request.query_params.get('creator_id', '').strip()
+
+        queryset = Video.objects.filter(owner_id__in=professionnel_ids, is_public=True).select_related('owner', 'owner__profil').order_by('-created_at')
+
+        if creator_id and creator_id != 'all':
+            queryset = queryset.filter(owner_id=creator_id)
+
+        if category and category != 'all':
+            queryset = queryset.filter(category__iexact=category)
+
+        if profession and profession != 'all':
+            queryset = queryset.filter(owner__profil__profession__icontains=profession)
+
+        serializer = VideoSerializer(queryset, many=True, context={'request': request})
         return Response({
-            "videos": [v.title for v in videos],
-            "favoris": [f.video.title for f in favoris],
-            "suggestions": ["Suggestion 1", "Suggestion 2"]
+            "count": queryset.count(),
+            "results": serializer.data
         })
+

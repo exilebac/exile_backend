@@ -355,4 +355,13 @@ EMAIL_PORT = 587
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = "resend"
 EMAIL_HOST_PASSWORD = RESEND_API_KEY
-DEFAULT_FROM_EMAIL = "Exile Platform <onboarding@resend.dev>"
+DEFAULT_FROM_EMAIL = "Exile Platform <onboarding@resend.dev>"
+
+# ============================================================
+# PASSERELLE DE PAIEMENT PGECOM (MONCASH, NATCASH, CARTES)
+# ============================================================
+PGECOM_PUBLIC_KEY = os.getenv("PGECOM_PUBLIC_KEY") or os.getenv("PgCom_Public_Key", "pk_b8a2e3e767e4d9f6")
+PGECOM_SECRET_KEY = os.getenv("PGECOM_SECRET_KEY") or os.getenv("PgCom_Secret Key") or os.getenv("PgCom_Secret_Key", "sk_f267d790290218fe164562e11e3120a8")
+PGECOM_BASE_URL = os.getenv("PGECOM_BASE_URL", "https://pgecom.com/api/v1")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "https://exoe.vercel.app")
+BACKEND_WEBHOOK_URL = os.getenv("BACKEND_WEBHOOK_URL", "https://exile-backend.onrender.com")
