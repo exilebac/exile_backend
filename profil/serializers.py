@@ -39,7 +39,7 @@ class ProfilSerializer(serializers.ModelSerializer):
         if clean.startswith('http://') or clean.startswith('https://') or clean.startswith('data:') or clean.startswith('blob:'):
             return clean
         clean_name = clean.lstrip('/')
-        supabase_base = getattr(settings, 'SUPABASE_URL', 'https://rmbvwaemgiijitumhnys.supabase.co')
+        supabase_base = getattr(settings, 'SUPABASE_URL', 'https://yovqbztvqotktkmkkqsq.supabase.co')
         return f"{supabase_base}/storage/v1/object/public/Exile_images/{clean_name}"
 
     def get_photo_url(self, obj):

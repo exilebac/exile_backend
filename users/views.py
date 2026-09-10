@@ -139,39 +139,215 @@ class ProfileView(generics.RetrieveUpdateAPIView):
         return Response(serializer.data)
 
 
-class ResetPasswordView(generics.GenericAPIView):
-    queryset = CustomUser.objects.all()
+from django.contrib.auth.tokens import default_token_generator
+from django.utils.http import urlsafe_base64_encode, urlsafe_base64_decode
+from django.utils.encoding import force_bytes, force_str
+from django.core.mail import send_mail
+from django.conf import settings
+
+
+class ForgotPasswordView(generics.GenericAPIView):
+    """
+    Permet à un utilisateur de demander un lien de réinitialisation de mot de passe par email via Resend.
+    """
     permission_classes = [permissions.AllowAny]
-    
+    throttle_classes = [SensitiveActionRateThrottle]
+
     def post(self, request, *args, **kwargs):
-        email = request.data.get('email')
-        new_password = request.data.get('new_password')
-        
-        if not email or not new_password:
+        email = str(request.data.get('email', '')).strip()
+        if not email:
             return Response(
-                {"error": "Email et nouveau mot de passe requis"},
+                {"error": "Veuillez renseigner votre adresse email."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
+
+        user = CustomUser.objects.filter(email__iexact=email).first()
+        if user:
+            try:
+                uid = urlsafe_base64_encode(force_bytes(user.pk))
+                token = default_token_generator.make_token(user)
+
+                # URL Frontend d'origine
+                origin = (
+                    request.META.get('HTTP_ORIGIN') or
+                    request.headers.get('origin') or
+                    'http://localhost:3000'
+                )
+                if isinstance(origin, str) and origin.endswith('/'):
+                    origin = origin.rstrip('/')
+
+                reset_url = f"{origin}/reset-password?uid={uid}&token={token}"
+
+                subject = "🔐 Réinitialisation de votre mot de passe - EXILE"
+                html_content = f"""
+                <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 560px; margin: 0 auto; padding: 32px 24px; background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 16px;">
+                    <div style="text-align: center; margin-bottom: 28px;">
+                        <h1 style="color: #2563eb; margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px;">EXILE</h1>
+                        <p style="color: #64748b; font-size: 14px; margin: 6px 0 0 0;">Sécurité du compte</p>
+                    </div>
+
+                    <div style="color: #1e293b; font-size: 15px; line-height: 1.6;">
+                        <p style="margin: 0 0 16px 0;">Bonjour <strong>{user.full_name or user.username}</strong>,</p>
+                        <p style="margin: 0 0 24px 0;">Nous avons reçu une demande pour réinitialiser le mot de passe de votre compte Exile associé à l'adresse <strong>{user.email}</strong>.</p>
+                        
+                        <div style="text-align: center; margin: 32px 0;">
+                            <a href="{reset_url}" style="background-color: #2563eb; color: #ffffff; text-decoration: none; padding: 14px 32px; border-radius: 10px; font-weight: 600; display: inline-block; font-size: 15px; box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2);">
+                                Réinitialiser mon mot de passe
+                            </a>
+                        </div>
+
+                        <p style="font-size: 13px; color: #64748b; margin: 0 0 12px 0;">
+                            Si le bouton ci-dessus ne fonctionne pas, copiez et collez l'URL suivante dans votre navigateur :
+                        </p>
+                        <p style="font-size: 12px; background-color: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; word-break: break-all; color: #2563eb; margin: 0 0 24px 0;">
+                            {reset_url}
+                        </p>
+
+                        <div style="background-color: #fff1f2; border-left: 4px solid #f43f5e; padding: 12px 16px; border-radius: 6px; margin-bottom: 24px;">
+                            <p style="font-size: 13px; color: #9f1239; margin: 0;">
+                                ⚠️ Ce lien est temporaire et expire automatiquement dans <strong>1 heure</strong>.
+                            </p>
+                        </div>
+
+                        <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0;" />
+
+                        <p style="font-size: 12px; color: #94a3b8; margin: 0; line-height: 1.5;">
+                            Si vous n'êtes pas à l'origine de cette demande, vous pouvez ignorer cet email en toute sécurité. Votre mot de passe actuel ne sera pas modifié.
+                        </p>
+                    </div>
+                </div>
+                """
+
+                plain_content = (
+                    f"Bonjour {user.full_name or user.username},\n\n"
+                    "Nous avons reçu une demande de réinitialisation de mot de passe pour votre compte Exile.\n\n"
+                    f"Cliquez sur ce lien pour réinitialiser votre mot de passe :\n{reset_url}\n\n"
+                    "Ce lien est valable pendant 1 heure.\n"
+                    "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet email.\n\n"
+                    "— L'équipe Exile"
+                )
+
+                from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', 'Exile Platform <onboarding@resend.dev>')
+                send_mail(
+                    subject,
+                    plain_content,
+                    from_email,
+                    [user.email],
+                    html_message=html_content,
+                    fail_silently=False
+                )
+            except Exception as e:
+                err_str = str(e)
+                print("Erreur envoi email password reset:", err_str)
+                # Si Resend refize voye bay lòt moun paske domèn nan poko verifye nan resend.com/domains
+                if "You can only send testing emails to your own email address" in err_str or "550" in err_str:
+                    print("==========================================")
+                    print(f"[EXILE DEV RESET LINK]: {reset_url}")
+                    print("==========================================")
+                    if settings.DEBUG:
+                        return Response({
+                            "success": True,
+                            "message": "Lien de réinitialisation généré avec succès ! (Note : Sur le compte Resend gratuit, seul p42036784@gmail.com reçoit l'email réel tant qu'un domaine personnalisé n'est pas configuré sur resend.com/domains)",
+                            "devResetUrl": reset_url
+                        }, status=status.HTTP_200_OK)
+                return Response(
+                    {"error": f"Erreur lors de l'envoi de l'email via Resend: {err_str}"},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        return Response(
+            {
+                "success": True,
+                "message": "Si un compte existe avec cet email, un lien de réinitialisation a été envoyé avec succès !"
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class ConfirmPasswordResetView(generics.GenericAPIView):
+    """
+    Vérifie le token et applique le nouveau mot de passe.
+    """
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [SensitiveActionRateThrottle]
+
+    def post(self, request, *args, **kwargs):
+        token = str(request.data.get('token', '')).strip()
+        uid = str(request.data.get('uid', '')).strip()
+        new_password = str(request.data.get('new_password', '')).strip()
+
+        if not new_password:
+            return Response(
+                {"error": "Le nouveau mot de passe est obligatoire."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
         if len(new_password) < 8:
             return Response(
-                {"error": "Le mot de passe doit contenir au moins 8 caractères"},
+                {"error": "Le mot de passe doit contenir au moins 8 caractères."},
                 status=status.HTTP_400_BAD_REQUEST
             )
-        
-        user = CustomUser.objects.filter(email=email).first()
-        if not user:
+
+        if ':' in token and not uid:
+            uid, token = token.split(':', 1)
+
+        user = None
+        if uid:
+            try:
+                user_id = force_str(urlsafe_base64_decode(uid))
+                user = CustomUser.objects.filter(pk=user_id).first()
+            except (TypeError, ValueError, OverflowError):
+                user = None
+
+        if not user or not token or not default_token_generator.check_token(user, token):
             return Response(
-                {"error": "Email non trouvé"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Le lien de réinitialisation est invalide ou a expiré. Veuillez refaire une demande."},
+                status=status.HTTP_400_BAD_REQUEST
             )
-        
+
         user.set_password(new_password)
         user.save()
-        
+
+        # Révocation des sessions actives
+        from .models import UserSession
+        UserSession.objects.filter(user=user).update(is_revoked=True)
+
         return Response(
-            {"success": "Mot de passe réinitialisé avec succès"},
+            {"success": True, "message": "Votre mot de passe a été réinitialisé avec succès !"},
             status=status.HTTP_200_OK
+        )
+
+
+class ResetPasswordView(generics.GenericAPIView):
+    """
+    Routeur universel pour reset-password:
+    - Si 'email' seul est envoyé -> déclenche ForgotPasswordView (envoi d'email via Resend).
+    - Si 'token' / 'uid' et 'new_password' sont envoyés -> déclenche ConfirmPasswordResetView.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        new_password = request.data.get('new_password')
+        token = request.data.get('token')
+        uid = request.data.get('uid')
+
+        if new_password and (token or uid):
+            return ConfirmPasswordResetView().post(request, *args, **kwargs)
+        elif request.data.get('email') and not new_password:
+            return ForgotPasswordView().post(request, *args, **kwargs)
+        elif new_password and request.data.get('email'):
+            # Fallback legacy si jamais email et new_password sont fournis ensemble
+            email = request.data.get('email')
+            user = CustomUser.objects.filter(email=email).first()
+            if not user:
+                return Response({"error": "Email non trouvé"}, status=status.HTTP_404_NOT_FOUND)
+            user.set_password(new_password)
+            user.save()
+            return Response({"success": "Mot de passe réinitialisé avec succès"}, status=status.HTTP_200_OK)
+
+        return Response(
+            {"error": "Paramètres invalides pour la réinitialisation de mot de passe."},
+            status=status.HTTP_400_BAD_REQUEST
         )
 
 from .serializers import UserSerializer, CustomTokenObtainPairSerializer

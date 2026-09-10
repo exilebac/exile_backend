@@ -982,7 +982,7 @@ def vault_users_list_view(request):
     profiles_map = {
         p.user_id: p for p in Profil.objects.filter(user__in=page_users)
     }
-    supabase_base = getattr(settings, 'SUPABASE_URL', 'https://rmbvwaemgiijitumhnys.supabase.co')
+    supabase_base = getattr(settings, 'SUPABASE_URL', 'https://yovqbztvqotktkmkkqsq.supabase.co')
 
     # Pre-fetch real user sessions for accurate device & location
     from users.models import UserSession, BugReport

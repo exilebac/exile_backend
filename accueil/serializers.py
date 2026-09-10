@@ -197,7 +197,7 @@ class VideoSerializer(serializers.ModelSerializer):
         if clean.startswith("http://") or clean.startswith("https://") or clean.startswith("data:") or clean.startswith("blob:"):
             return clean
         clean_name = clean.lstrip("/")
-        supabase_base = getattr(settings, "SUPABASE_URL", "https://rmbvwaemgiijitumhnys.supabase.co").rstrip("/")
+        supabase_base = getattr(settings, "SUPABASE_URL", "https://yovqbztvqotktkmkkqsq.supabase.co").rstrip("/")
         return f"{supabase_base}/storage/v1/object/public/{bucket}/{clean_name}"
 
     def get_owner_full_name(self, obj):
