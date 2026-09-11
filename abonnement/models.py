@@ -5,6 +5,9 @@ from accueil.models import Video
 class Abonnement(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='abonnements_faits')
     professionnel = models.ForeignKey(settings.AUTH_USER_MODEL, related_name='abonnes', on_delete=models.CASCADE)
+    notifications_enabled = models.BooleanField(default=True)
+    is_vip = models.BooleanField(default=False)
+    vip_tier = models.CharField(max_length=50, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

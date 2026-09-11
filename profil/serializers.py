@@ -29,7 +29,7 @@ class ProfilSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Profil
-        fields = ['id', 'user', 'username', 'full_name', 'email', 'user_profession', 'user_speciality', 'country', 'city', 'photo', 'photo_url', 'bio', 'location', 'website', 'profession', 'speciality', 'banner', 'banner_url', 'created_at', 'skills', 'last_profession_update', 'date_joined']
+        fields = ['id', 'user', 'username', 'full_name', 'email', 'user_profession', 'user_speciality', 'country', 'city', 'photo', 'photo_url', 'bio', 'location', 'website', 'profession', 'speciality', 'banner', 'banner_url', 'who_can_contact', 'is_online_visible', 'profile_visibility', 'two_factor_enabled', 'notif_email', 'notif_push', 'notif_in_app', 'notif_frequency', 'language', 'timezone', 'created_at', 'skills', 'last_profession_update', 'date_joined']
     
     def _signed_image_url(self, filename):
         """URL publique instantanée (0ms sans requête bloquante) d'une image du bucket Exile_images."""
@@ -39,7 +39,7 @@ class ProfilSerializer(serializers.ModelSerializer):
         if clean.startswith('http://') or clean.startswith('https://') or clean.startswith('data:') or clean.startswith('blob:'):
             return clean
         clean_name = clean.lstrip('/')
-        supabase_base = getattr(settings, 'SUPABASE_URL', 'https://rmbvwaemgiijitumhnys.supabase.co')
+        supabase_base = getattr(settings, 'SUPABASE_URL', 'https://yovqbztvqotktkmkkqsq.supabase.co')
         return f"{supabase_base}/storage/v1/object/public/Exile_images/{clean_name}"
 
     def get_photo_url(self, obj):

@@ -330,14 +330,58 @@ class VideoViewSet(viewsets.ModelViewSet):
                 )
                 stored_cover = cover_result["filename"]
 
+            video_title = request.data.get("title", "Vidéo sans titre")
+            video_description = request.data.get("description", "")
+
+            # Modération automatique via X-Vault (Mots-clés interdits & Mode strict)
+            try:
+                from API.views import SYSTEM_SETTINGS, check_banned_keywords
+                is_banned, matched_kw = check_banned_keywords(f"{video_title} {video_description}")
+                strict_mode = SYSTEM_SETTINGS.get("strictApprovalMode", False)
+                
+                # Si mot-clé banni ou mode d'approbation stricte activé, la vidéo est créée privée / en attente d'approbation
+                if is_banned or strict_mode:
+                    is_public = False
+            except Exception as mod_err:
+                print(f"[Moderation Warning] {mod_err}")
+
             video = Video.objects.create(
                 owner=request.user,
-                title=request.data.get("title", "Vidéo sans titre"),
-                description=request.data.get("description", ""),
+                title=video_title,
+                description=video_description,
                 file=stored_filename,
                 cover=stored_cover,
                 is_public=is_public,
             )
+
+            # Notifier automatiquement tous les abonnés ayant activé les notifications
+            if is_public:
+                try:
+                    import uuid
+                    import json
+                    from abonnement.models import Abonnement
+                    from API.models import ExileNotification
+                    
+                    subscribers = Abonnement.objects.filter(professionnel=request.user, notifications_enabled=True).select_related('user')
+                    owner_name = request.user.get_full_name() or request.user.username
+                    
+                    notifs_to_create = []
+                    for sub in subscribers:
+                        notifs_to_create.append(
+                            ExileNotification(
+                                notif_id=f"notif_video_{video.id}_{sub.user.id}_{uuid.uuid4().hex[:6]}",
+                                user_uuid=str(sub.user.id),
+                                type="video_new",
+                                title=f"Nouvelle vidéo de {owner_name}",
+                                message=f"{owner_name} a publié : « {video.title} »",
+                                action_button=json.dumps({"label": "Regarder", "actionUrl": f"/pro/video/{video.id}"}),
+                                data_payload=json.dumps({"video_id": video.id, "author_id": request.user.id})
+                            )
+                        )
+                    if notifs_to_create:
+                        ExileNotification.objects.bulk_create(notifs_to_create)
+                except Exception as notif_err:
+                    print(f"[Subscriber Notification Warning] {notif_err}")
 
             serializer = self.get_serializer(video)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
