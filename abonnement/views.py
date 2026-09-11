@@ -217,7 +217,8 @@ class AbonnementViewSet(viewsets.ModelViewSet):
 
         try:
             req_data = json.dumps(pgecom_payload).encode('utf-8')
-            target_url = "https://sandbox.pgecom.com/api/pgpay/token"
+            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com').rstrip('/')
+            target_url = f"{base_url}/api/pgpay/token"
 
             http_req = urllib.request.Request(
                 target_url,
@@ -238,7 +239,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
             except urllib.error.URLError as url_err:
                 return Response({
                     "success": False,
-                    "error": f"Enposib pou kontakte PGecom Sandbox: {str(url_err.reason)}"
+                    "error": f"Enposib pou kontakte PGecom: {str(url_err.reason)}"
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             # Analize repons JSON lan
@@ -264,7 +265,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 )
 
                 if not payment_url and token:
-                    payment_url = f"https://sandbox.pgecom.com/pgpay/checkout/{token}"
+                    payment_url = f"{base_url}/pgpay/checkout/{token}"
 
                 if payment_url:
                     return Response({
@@ -272,7 +273,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                         "payment_url": payment_url,
                         "token": token,
                         "order_id": id_koman,
-                        "message": "Peman inisye avèk siksè sou PGecom Sandbox."
+                        "message": "Peman inisye avèk siksè sou PGecom."
                     }, status=status.HTTP_200_OK)
 
             error_msg = "Erè pandan inisyasyon peman an sou PGecom Sandbox."
