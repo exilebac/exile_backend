@@ -202,17 +202,10 @@ class AbonnementViewSet(viewsets.ModelViewSet):
             "amount": float(montant),
             "currency": "USD",
             "orderId": str(id_koman),
-            "customerEmail": email,
-            "customerName": user.get_full_name() or user.username,
             "description": "Abonnement EXILE PRO Premium ($20/mois)",
             "successUrl": success_url,
             "errorUrl": error_url,
-            "cancelUrl": error_url,
-            "callbackUrl": callback_url,
-            "customData": {
-                "user_id": user.id,
-                "plan": "PRO_PREMIUM"
-            }
+            "callbackUrl": callback_url
         }
 
         secret_key = getattr(settings, 'PGECOM_SECRET_KEY', '')
