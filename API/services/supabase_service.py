@@ -18,10 +18,18 @@ def sanitize_key(name: str, max_len: int = 40) -> str:
 # CONNEXION SUPABASE
 # ============================================================
 
-supabase = create_client(
-    settings.SUPABASE_URL,
-    settings.SUPABASE_KEY,
-)
+supabase = None
+supabase_url = getattr(settings, "SUPABASE_URL", "")
+supabase_key = getattr(settings, "SUPABASE_KEY", "")
+
+if supabase_url and supabase_key:
+    try:
+        supabase = create_client(
+            supabase_url,
+            supabase_key,
+        )
+    except Exception as e:
+        print(f"Avertissement connexion Supabase: {e}")
 
 
 # ============================================================
@@ -83,6 +91,9 @@ def upload_video(file, filename=None):
         print(
             f"Upload vidéo Supabase: {final_filename}"
         )
+
+        if not supabase:
+            raise ValueError("Le client Supabase n'est pas initialisé (vérifiez SUPABASE_URL et SUPABASE_KEY).")
 
         response = (
             supabase
@@ -159,6 +170,9 @@ def upload_file(file, filename=None):
         if not content_type:
             content_type = "application/octet-stream"
 
+        if not supabase:
+            raise ValueError("Le client Supabase n'est pas initialisé (vérifiez SUPABASE_URL et SUPABASE_KEY).")
+
         response = (
             supabase
             .storage
@@ -197,6 +211,9 @@ def get_signed_url(filename, expire=3600):
     """
     Génère une URL signée temporaire pour une vidéo.
     """
+
+    if not supabase:
+        return None
 
     try:
         response = (

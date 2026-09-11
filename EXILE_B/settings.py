@@ -22,7 +22,10 @@ environ.Env.read_env(str(BASE_DIR / ".env"))
 # CORE SETTINGS
 # ============================================================
 
-SECRET_KEY = env("SECRET_KEY")
+SECRET_KEY = env(
+    "SECRET_KEY",
+    default="django-insecure-k9x@^b3!+18r#&m4_2(v90$k!z7890w#q1x&l=5m*p4o-8"
+)
 
 DEBUG = env("DEBUG")
 
@@ -136,11 +139,31 @@ INSTALLED_APPS = [
 
 ASGI_APPLICATION = "EXILE_B.asgi.application"
 
-CHANNEL_LAYERS = {
-    "default": {
-        "BACKEND": "channels.layers.InMemoryChannelLayer",
+REDIS_URL = env("REDIS_URL", default=None)
+
+if REDIS_URL:
+    try:
+        import channels_redis
+        CHANNEL_LAYERS = {
+            "default": {
+                "BACKEND": "channels_redis.core.RedisChannelLayer",
+                "CONFIG": {
+                    "hosts": [REDIS_URL],
+                },
+            },
+        }
+    except ImportError:
+        CHANNEL_LAYERS = {
+            "default": {
+                "BACKEND": "channels.layers.InMemoryChannelLayer",
+            }
+        }
+else:
+    CHANNEL_LAYERS = {
+        "default": {
+            "BACKEND": "channels.layers.InMemoryChannelLayer",
+        }
     }
-}
 
 
 # ============================================================
