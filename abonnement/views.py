@@ -216,24 +216,32 @@ class AbonnementViewSet(viewsets.ModelViewSet):
 
         try:
             req_data = json.dumps(pgecom_payload).encode('utf-8')
-            target_url = f"{getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com/api/v1').rstrip('/')}/payments"
+            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://www.pgecom.com/api/v1')
+            if 'pgecom.com' in base_url and not 'www.pgecom.com' in base_url:
+                base_url = base_url.replace('https://pgecom.com', 'https://www.pgecom.com')
+            target_url = f"{base_url.rstrip('/')}/payments"
             
-            http_req = urllib.request.Request(
-                target_url,
-                data=req_data,
-                headers=headers,
-                method='POST'
-            )
+            def make_request(url):
+                http_req = urllib.request.Request(
+                    url,
+                    data=req_data,
+                    headers=headers,
+                    method='POST'
+                )
+                try:
+                    with urllib.request.urlopen(http_req, timeout=25) as resp:
+                        return resp.getcode(), resp.read().decode('utf-8')
+                except urllib.error.HTTPError as http_err:
+                    if http_err.code in [307, 308]:
+                        redirect_url = http_err.headers.get('Location')
+                        if redirect_url:
+                            return make_request(redirect_url)
+                    return http_err.code, http_err.read().decode('utf-8')
 
             status_code = 200
             response_body = ""
             try:
-                with urllib.request.urlopen(http_req, timeout=25) as resp:
-                    status_code = resp.getcode()
-                    response_body = resp.read().decode('utf-8')
-            except urllib.error.HTTPError as http_err:
-                status_code = http_err.code
-                response_body = http_err.read().decode('utf-8')
+                status_code, response_body = make_request(target_url)
             except urllib.error.URLError as url_err:
                 return Response({
                     "success": False,
