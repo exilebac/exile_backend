@@ -195,7 +195,10 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         backend_host = getattr(settings, 'BACKEND_WEBHOOK_URL', '').rstrip('/') or f"{request.scheme}://{request.get_host()}"
         callback_url = f"{backend_host}/api/v1/abonnement/abonnements/pgecom_webhook/"
 
+        merchant_user_id = getattr(settings, 'PGECOM_MERCHANT_ID', '8ccddab1-3175-405f-9878-ee5fae1562a8')
+
         pgecom_payload = {
+            "userID": merchant_user_id,
             "amount": float(montant),
             "currency": "USD",
             "orderId": str(id_koman),
@@ -221,11 +224,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
 
         try:
             req_data = json.dumps(pgecom_payload).encode('utf-8')
-            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://sandbox.pgecom.com/api/v1').rstrip('/')
-            if not 'sandbox' in base_url and 'pgecom.com' in base_url:
-                base_url = "https://sandbox.pgecom.com/api/v1"
-            
-            target_url = f"{base_url}/pgpay/token"
+            target_url = "https://sandbox.pgecom.com/api/pgpay/token"
 
             http_req = urllib.request.Request(
                 target_url,
