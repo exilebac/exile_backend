@@ -175,7 +175,8 @@ class AbonnementViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def initier_paiement(self, request):
         """
-        Inisye yon peman $20 sou PGecom pou paserèl MonCash, Natcash ak Kat Kredi.
+        Inisye yon peman $20 sou PGecom Sandbox PG Pay (/pgpay/token)
+        pou MonCash, Natcash ak Kat Kredi.
         """
         user = request.user
         montant = request.data.get('montant', 20.00)
@@ -188,92 +189,108 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        return_url = f"{getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app')}/pro/settings?payment=success&order_id={id_koman}"
-        cancel_url = f"{getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app')}/pro/settings?payment=cancelled"
-        callback_url = getattr(settings, 'BACKEND_WEBHOOK_URL', '') or f"{request.scheme}://{request.get_host()}/api/v1/abonnement/abonnements/pgecom_webhook/"
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app').rstrip('/')
+        success_url = f"{frontend_url}/pro/settings?payment=success&order_id={id_koman}"
+        error_url = f"{frontend_url}/pro/settings?payment=cancelled"
+        backend_host = getattr(settings, 'BACKEND_WEBHOOK_URL', '').rstrip('/') or f"{request.scheme}://{request.get_host()}"
+        callback_url = f"{backend_host}/api/v1/abonnement/abonnements/pgecom_webhook/"
 
         pgecom_payload = {
             "amount": float(montant),
             "currency": "USD",
-            "order_id": str(id_koman),
-            "customer_email": email,
-            "customer_name": user.get_full_name() or user.username,
+            "orderId": str(id_koman),
+            "customerEmail": email,
+            "customerName": user.get_full_name() or user.username,
             "description": "Abonnement EXILE PRO Premium ($20/mois)",
-            "return_url": return_url,
-            "cancel_url": cancel_url,
-            "callback_url": callback_url,
-            "custom_data": {
+            "successUrl": success_url,
+            "errorUrl": error_url,
+            "cancelUrl": error_url,
+            "callbackUrl": callback_url,
+            "customData": {
                 "user_id": user.id,
                 "plan": "PRO_PREMIUM"
             }
         }
 
+        secret_key = getattr(settings, 'PGECOM_SECRET_KEY', '')
         headers = {
-            "Authorization": f"Bearer {getattr(settings, 'PGECOM_SECRET_KEY', '')}",
+            "Authorization": f"Bearer {secret_key}",
             "Content-Type": "application/json",
             "Accept": "application/json"
         }
 
         try:
             req_data = json.dumps(pgecom_payload).encode('utf-8')
-            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://www.pgecom.com/api/v1')
-            if 'pgecom.com' in base_url and not 'www.pgecom.com' in base_url:
-                base_url = base_url.replace('https://pgecom.com', 'https://www.pgecom.com')
-            target_url = f"{base_url.rstrip('/')}/payments"
+            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://sandbox.pgecom.com/api/v1').rstrip('/')
+            if not 'sandbox' in base_url and 'pgecom.com' in base_url:
+                base_url = "https://sandbox.pgecom.com/api/v1"
             
-            def make_request(url):
-                http_req = urllib.request.Request(
-                    url,
-                    data=req_data,
-                    headers=headers,
-                    method='POST'
-                )
-                try:
-                    with urllib.request.urlopen(http_req, timeout=25) as resp:
-                        return resp.getcode(), resp.read().decode('utf-8')
-                except urllib.error.HTTPError as http_err:
-                    if http_err.code in [307, 308]:
-                        redirect_url = http_err.headers.get('Location')
-                        if redirect_url:
-                            return make_request(redirect_url)
-                    return http_err.code, http_err.read().decode('utf-8')
+            target_url = f"{base_url}/pgpay/token"
+
+            http_req = urllib.request.Request(
+                target_url,
+                data=req_data,
+                headers=headers,
+                method='POST'
+            )
 
             status_code = 200
             response_body = ""
             try:
-                status_code, response_body = make_request(target_url)
+                with urllib.request.urlopen(http_req, timeout=25) as resp:
+                    status_code = resp.getcode()
+                    response_body = resp.read().decode('utf-8')
+            except urllib.error.HTTPError as http_err:
+                status_code = http_err.code
+                response_body = http_err.read().decode('utf-8')
             except urllib.error.URLError as url_err:
                 return Response({
                     "success": False,
-                    "error": f"Enposib pou kontakte PGecom: {str(url_err.reason)}"
+                    "error": f"Enposib pou kontakte PGecom Sandbox: {str(url_err.reason)}"
                 }, status=status.HTTP_400_BAD_REQUEST)
 
-            # Eseye parse JSON
+            # Analize repons JSON lan
             try:
                 res_data = json.loads(response_body)
             except Exception:
                 res_data = {"raw_response": response_body[:500]}
 
             if status_code in [200, 201] and isinstance(res_data, dict):
+                token = (
+                    res_data.get("token")
+                    or res_data.get("data", {}).get("token")
+                    or res_data.get("pgpay_token")
+                )
+                
                 payment_url = (
-                    res_data.get("payment_url") 
+                    res_data.get("payment_url")
                     or res_data.get("checkout_url")
-                    or res_data.get("data", {}).get("payment_url") 
+                    or res_data.get("redirect_url")
+                    or res_data.get("data", {}).get("payment_url")
                     or res_data.get("data", {}).get("checkout_url")
                     or res_data.get("url")
                 )
-                
+
+                if not payment_url and token:
+                    payment_url = f"https://sandbox.pgecom.com/pgpay/checkout/{token}"
+
                 if payment_url:
                     return Response({
                         "success": True,
                         "payment_url": payment_url,
+                        "token": token,
                         "order_id": id_koman,
-                        "message": "Peman inisye avèk siksè sou PGecom."
+                        "message": "Peman inisye avèk siksè sou PGecom Sandbox."
                     }, status=status.HTTP_200_OK)
 
-            error_msg = "Erè pandan inisyasyon peman an sou PGecom."
+            error_msg = "Erè pandan inisyasyon peman an sou PGecom Sandbox."
             if isinstance(res_data, dict):
-                error_msg = res_data.get("message") or res_data.get("error") or error_msg
+                error_msg = (
+                    res_data.get("message")
+                    or res_data.get("error")
+                    or res_data.get("msg")
+                    or error_msg
+                )
 
             return Response({
                 "success": False,
