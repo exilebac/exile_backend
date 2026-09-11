@@ -1,3 +1,8 @@
+import json
+import urllib.request
+import urllib.error
+from django.conf import settings
+from django.utils import timezone
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -139,25 +144,33 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         """
         Suggère des professionnels populaires à suivre si l'utilisateur en a peu ou cherche à découvrir.
         """
-        user_abonnements = Abonnement.objects.filter(user=request.user).values_list('professionnel_id', flat=True)
-        # Trouver des profils pro avec le plus de vidéos ou récents
-        suggested_users = User.objects.exclude(id=request.user.id).exclude(id__in=user_abonnements).filter(profil__isnull=False)[:8]
-        data = []
-        for u in suggested_users:
-            p = getattr(u, 'profil', None)
-            subs_cnt = Abonnement.objects.filter(professionnel=u).count()
-            videos_cnt = Video.objects.filter(owner=u, is_public=True).count()
-            data.append({
-                "id": u.id,
-                "username": u.username,
-                "name": f"{p.first_name or ''} {p.last_name or ''}".strip() if p else u.get_full_name() or u.username,
-                "avatar": p.photo.url if (p and p.photo) else None,
-                "profession": getattr(p, 'profession', 'Professionnel') if p else 'Professionnel',
-                "speciality": getattr(p, 'specialite', '') if p else '',
-                "subscribers_count": subs_cnt,
-                "videos_count": videos_cnt
-            })
-        return Response(data)
+        try:
+            user_abonnements = Abonnement.objects.filter(user=request.user).values_list('professionnel_id', flat=True)
+            suggested_users = User.objects.exclude(id=request.user.id).exclude(id__in=user_abonnements)[:8]
+            data = []
+            for u in suggested_users:
+                p = getattr(u, 'profil', None)
+                subs_cnt = Abonnement.objects.filter(professionnel=u).count()
+                videos_cnt = Video.objects.filter(owner=u, is_public=True).count()
+                avatar_url = None
+                if p and getattr(p, 'photo', None):
+                    try:
+                        avatar_url = p.photo.url
+                    except Exception:
+                        avatar_url = None
+                data.append({
+                    "id": u.id,
+                    "username": u.username,
+                    "name": f"{getattr(p, 'first_name', '') or ''} {getattr(p, 'last_name', '') or ''}".strip() if p else u.get_full_name() or u.username,
+                    "avatar": avatar_url,
+                    "profession": getattr(p, 'profession', 'Professionnel') if p else 'Professionnel',
+                    "speciality": getattr(p, 'specialite', '') if p else '',
+                    "subscribers_count": subs_cnt,
+                    "videos_count": videos_cnt
+                })
+            return Response(data)
+        except Exception as e:
+            return Response([], status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])
     def initier_paiement(self, request):
@@ -202,37 +215,70 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         }
 
         try:
-            pgecom_response = requests.post(
-                f"{getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com/api/v1')}/payments",
-                json=pgecom_payload,
+            req_data = json.dumps(pgecom_payload).encode('utf-8')
+            target_url = f"{getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com/api/v1').rstrip('/')}/payments"
+            
+            http_req = urllib.request.Request(
+                target_url,
+                data=req_data,
                 headers=headers,
-                timeout=25
+                method='POST'
             )
 
-            res_data = pgecom_response.json()
-
-            if pgecom_response.status_code in [200, 201] and (res_data.get("status") in ["success", True] or "payment_url" in res_data or "data" in res_data):
-                payment_url = res_data.get("payment_url") or res_data.get("data", {}).get("payment_url") or res_data.get("url")
-                
-                return Response({
-                    "success": True,
-                    "payment_url": payment_url,
-                    "order_id": id_koman,
-                    "message": "Peman inisye avèk siksè."
-                }, status=status.HTTP_200_OK)
-            else:
+            status_code = 200
+            response_body = ""
+            try:
+                with urllib.request.urlopen(http_req, timeout=25) as resp:
+                    status_code = resp.getcode()
+                    response_body = resp.read().decode('utf-8')
+            except urllib.error.HTTPError as http_err:
+                status_code = http_err.code
+                response_body = http_err.read().decode('utf-8')
+            except urllib.error.URLError as url_err:
                 return Response({
                     "success": False,
-                    "error": res_data.get("message") or res_data.get("error") or "Erè pandan inisyasyon peman an sou PGecom.",
-                    "details": res_data
+                    "error": f"Enposib pou kontakte PGecom: {str(url_err.reason)}"
                 }, status=status.HTTP_400_BAD_REQUEST)
 
-        except requests.exceptions.RequestException as req_err:
+            # Eseye parse JSON
+            try:
+                res_data = json.loads(response_body)
+            except Exception:
+                res_data = {"raw_response": response_body[:500]}
+
+            if status_code in [200, 201] and isinstance(res_data, dict):
+                payment_url = (
+                    res_data.get("payment_url") 
+                    or res_data.get("checkout_url")
+                    or res_data.get("data", {}).get("payment_url") 
+                    or res_data.get("data", {}).get("checkout_url")
+                    or res_data.get("url")
+                )
+                
+                if payment_url:
+                    return Response({
+                        "success": True,
+                        "payment_url": payment_url,
+                        "order_id": id_koman,
+                        "message": "Peman inisye avèk siksè sou PGecom."
+                    }, status=status.HTTP_200_OK)
+
+            error_msg = "Erè pandan inisyasyon peman an sou PGecom."
+            if isinstance(res_data, dict):
+                error_msg = res_data.get("message") or res_data.get("error") or error_msg
+
             return Response({
                 "success": False,
-                "error": "Enposib pou kontakte paserèl peman PGecom. Verifye koneksyon an.",
-                "details": str(req_err)
-            }, status=status.HTTP_503_SERVICE_UNAVAILABLE)
+                "error": error_msg,
+                "status_code": status_code,
+                "details": res_data
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        except Exception as e:
+            return Response({
+                "success": False,
+                "error": f"Erè entèn: {str(e)}"
+            }, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=False, methods=['post'], permission_classes=[permissions.AllowAny], authentication_classes=[])
     def pgecom_webhook(self, request):
