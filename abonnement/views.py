@@ -205,7 +205,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
             "description": "Abonnement EXILE PRO Premium ($20/mois)",
             "successUrl": success_url,
             "errorUrl": error_url,
-            "callbackUrl": callback_url
+            "webhookUrl": callback_url
         }
 
         secret_key = getattr(settings, 'PGECOM_SECRET_KEY', '')
