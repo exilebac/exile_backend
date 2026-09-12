@@ -111,12 +111,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
     async def _handle_chat_message(self, data):
         content = data.get('content', '').strip()
         reply_to_id = data.get('reply_to_id')
-        if not content:
+        message_id = data.get('message_id') or data.get('id')
+        if not content and not message_id:
             return
 
         message = await self._save_message(
             content=content,
-            reply_to_id=reply_to_id
+            reply_to_id=reply_to_id,
+            message_id=message_id,
         )
         if not message:
             return
@@ -125,15 +127,25 @@ class ChatConsumer(AsyncWebsocketConsumer):
             self.room_group_name,
             {
                 'type': 'chat.message',
+                'id': str(message['id']),
                 'message_id': str(message['id']),
+                'conversation': int(self.conversation_id),
+                'conversation_id': str(self.conversation_id),
                 'content': message['content'],
+                'sender': {
+                    'id': self.user.id,
+                    'username': self.user.username,
+                    'full_name': self.user.get_full_name() or self.user.username,
+                    'avatar_url': message.get('sender_avatar', ''),
+                },
                 'sender_id': str(self.user.id),
                 'sender_name': self.user.get_full_name() or self.user.username,
                 'sender_username': self.user.username,
                 'sender_avatar': message.get('sender_avatar', ''),
                 'created_at': message['created_at'],
+                'read': False,
+                'is_important': False,
                 'reply_to_id': reply_to_id,
-                'conversation_id': str(self.conversation_id),
             }
         )
 
@@ -254,7 +266,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
     def _get_token_from_scope(self):
         query_string = self.scope.get('query_string', b'').decode('utf-8')
         params = dict(param.split('=') for param in query_string.split('&') if '=' in param)
-        return params.get('token')
+        token = params.get('token')
+        if token:
+            import urllib.parse
+            token = urllib.parse.unquote(token).strip()
+            if token.lower().startswith('bearer '):
+                token = token[7:].strip()
+            return token.strip('\'"')
+        return None
 
     @database_sync_to_async
     def _get_user_from_token(self, token_str):
@@ -274,11 +293,22 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @database_sync_to_async
-    def _save_message(self, content, reply_to_id=None):
+    def _save_message(self, content, reply_to_id=None, message_id=None):
         from conversations.models import Conversation, Message
-        from django.contrib.auth import get_user_model
+        from conversations.serializers import get_user_avatar_url
         try:
             conversation = Conversation.objects.get(id=self.conversation_id)
+
+            if message_id:
+                existing = Message.objects.filter(id=message_id, conversation=conversation).first()
+                if existing:
+                    return {
+                        'id': existing.id,
+                        'content': existing.content,
+                        'created_at': existing.created_at.isoformat(),
+                        'sender_avatar': get_user_avatar_url(self.user) or '',
+                    }
+
             msg = Message.objects.create(
                 conversation=conversation,
                 sender=self.user,
@@ -287,17 +317,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
             # Update conversation timestamp
             conversation.save()
 
-            avatar = ''
-            if hasattr(self.user, 'profile') and self.user.profile.photo:
-                avatar = self.user.profile.photo.url if hasattr(self.user.profile.photo, 'url') else str(self.user.profile.photo)
-
             return {
                 'id': msg.id,
                 'content': msg.content,
                 'created_at': msg.created_at.isoformat(),
-                'sender_avatar': avatar,
+                'sender_avatar': get_user_avatar_url(self.user) or '',
             }
-        except Exception:
+        except Exception as e:
+            print(f"Error saving message in ChatConsumer: {e}")
             return None
 
     @database_sync_to_async

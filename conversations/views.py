@@ -141,8 +141,45 @@ class MessageViewSet(viewsets.ModelViewSet):
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied('Vous ne participez pas à cette conversation')
         
-        serializer.save(sender=self.request.user)
+        msg = serializer.save(sender=self.request.user)
         conversation.save()
+
+        # Broadcast to WebSocket group in real time
+        try:
+            from asgiref.sync import async_to_sync
+            from channels.layers import get_channel_layer
+            from conversations.serializers import get_user_avatar_url
+
+            channel_layer = get_channel_layer()
+            if channel_layer:
+                avatar = get_user_avatar_url(self.request.user) or ''
+                async_to_sync(channel_layer.group_send)(
+                    f'chat_{conversation.id}',
+                    {
+                        'type': 'chat.message',
+                        'id': str(msg.id),
+                        'message_id': str(msg.id),
+                        'conversation': int(conversation.id),
+                        'conversation_id': str(conversation.id),
+                        'content': msg.content,
+                        'sender': {
+                            'id': self.request.user.id,
+                            'username': self.request.user.username,
+                            'full_name': self.request.user.get_full_name() or self.request.user.username,
+                            'avatar_url': avatar,
+                        },
+                        'sender_id': str(self.request.user.id),
+                        'sender_name': self.request.user.get_full_name() or self.request.user.username,
+                        'sender_username': self.request.user.username,
+                        'sender_avatar': avatar,
+                        'created_at': msg.created_at.isoformat(),
+                        'read': False,
+                        'is_important': msg.is_important,
+                        'reply_to_id': None,
+                    }
+                )
+        except Exception as e:
+            print(f"Error broadcasting message via channel_layer: {e}")
     
     @action(detail=False, methods=['get'])
     def important(self, request):

@@ -58,28 +58,34 @@ class DemandeSerializer(serializers.ModelSerializer):
 
     def get_conversation_id(self, obj):
         try:
-            if obj.status in ['accepte', 'accepted']:
-                conv = Conversation.objects.filter(participants=obj.sender).filter(participants=obj.receiver).first()
-                if conv:
-                    return conv.id
+            conv = Conversation.objects.filter(participants=obj.sender).filter(participants=obj.receiver).first()
+            if conv:
+                return conv.id
         except Exception:
             pass
         return None
 
     def get_last_message(self, obj):
         try:
-            if obj.status in ['accepte', 'accepted']:
-                conv = Conversation.objects.filter(participants=obj.sender).filter(participants=obj.receiver).first()
-                if conv:
-                    last_msg = conv.messages.last()
-                    if last_msg:
-                        return {
-                            'id': last_msg.id,
-                            'content': last_msg.content,
-                            'sender_id': last_msg.sender_id,
-                            'created_at': last_msg.created_at,
-                            'read': last_msg.read
-                        }
+            conv = Conversation.objects.filter(participants=obj.sender).filter(participants=obj.receiver).first()
+            if conv:
+                last_msg = conv.messages.last()
+                if last_msg:
+                    return {
+                        'id': last_msg.id,
+                        'content': last_msg.content,
+                        'sender_id': last_msg.sender_id,
+                        'created_at': last_msg.created_at,
+                        'read': last_msg.read
+                    }
+            if obj.message:
+                return {
+                    'id': f"demande_{obj.id}",
+                    'content': obj.message,
+                    'sender_id': obj.sender_id,
+                    'created_at': obj.created_at,
+                    'read': False
+                }
         except Exception:
             pass
         return None
@@ -108,10 +114,61 @@ class DemandeSerializer(serializers.ModelSerializer):
         if sender == receiver:
             raise serializers.ValidationError({'receiver_username': 'Vous ne pouvez pas envoyer de demande à vous-même'})
 
+        message_content = validated_data['message']
+
         demande = Demande.objects.create(
             sender=sender,
             receiver=receiver,
-            message=validated_data['message'],
+            message=message_content,
             status='envoye'
         )
+
+        # Créer ou rattacher immédiatement la conversation
+        from conversations.models import Conversation, ConversationParticipant, Message
+        conv = Conversation.objects.filter(participants=sender).filter(participants=receiver).first()
+        if not conv:
+            conv = Conversation.objects.create()
+            conv.participants.add(sender, receiver)
+            ConversationParticipant.objects.create(conversation=conv, user=sender)
+            ConversationParticipant.objects.create(conversation=conv, user=receiver)
+
+        if message_content and not conv.messages.filter(sender=sender, content=message_content).exists():
+            msg = Message.objects.create(
+                conversation=conv,
+                sender=sender,
+                content=message_content
+            )
+            try:
+                from asgiref.sync import async_to_sync
+                from channels.layers import get_channel_layer
+                channel_layer = get_channel_layer()
+                if channel_layer:
+                    async_to_sync(channel_layer.group_send)(
+                        f'chat_{conv.id}',
+                        {
+                            'type': 'chat.message',
+                            'id': str(msg.id),
+                            'message_id': str(msg.id),
+                            'conversation': int(conv.id),
+                            'conversation_id': str(conv.id),
+                            'content': msg.content,
+                            'sender': {
+                                'id': sender.id,
+                                'username': sender.username,
+                                'full_name': sender.get_full_name() or sender.username,
+                                'avatar_url': get_user_avatar_url(sender) or '',
+                            },
+                            'sender_id': str(sender.id),
+                            'sender_name': sender.get_full_name() or sender.username,
+                            'sender_username': sender.username,
+                            'sender_avatar': get_user_avatar_url(sender) or '',
+                            'created_at': msg.created_at.isoformat(),
+                            'read': False,
+                            'is_important': False,
+                            'reply_to_id': None,
+                        }
+                    )
+            except Exception as e:
+                print(f"Error broadcasting initial message: {e}")
+
         return demande
