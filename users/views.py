@@ -1134,8 +1134,15 @@ class ResendTwoFactorOtpView(generics.GenericAPIView):
         return Response({"success": True, "message": "Nouveau code envoyé par email avec succès."}, status=status.HTTP_200_OK)
 
 
-from google.oauth2 import id_token as google_id_token
-from google.auth.transport import requests as google_requests
+try:
+    from google.oauth2 import id_token as google_id_token
+    from google.auth.transport import requests as google_requests
+    GOOGLE_AUTH_LIB_AVAILABLE = True
+except ImportError:
+    google_id_token = None
+    google_requests = None
+    GOOGLE_AUTH_LIB_AVAILABLE = False
+
 from django.conf import settings
 import urllib.request
 import json
@@ -1150,6 +1157,7 @@ class GoogleAuthView(generics.GenericAPIView):
     - Si nouvel utilisateur :
         * Si les 3 champs obligatoires (birth_date, gender, profession) sont fournis : crée le compte et connecte l'utilisateur
         * Sinon : signale au frontend d'afficher le modal pour recueillir ces 3 champs avec les infos Google vérifiées
+    - Persistance complète dans la base de données (CustomUser & Profil)
     """
     permission_classes = [permissions.AllowAny]
     throttle_classes = [LoginRateThrottle]
@@ -1170,32 +1178,56 @@ class GoogleAuthView(generics.GenericAPIView):
 
         google_user_info = None
 
-        # 1. Tentative de validation via id_token (Google Identity Services standard)
-        try:
-            google_user_info = google_id_token.verify_oauth2_token(
-                token,
-                google_requests.Request(),
-                client_id
-            )
-        except Exception as e:
-            # 2. Si le token est un access_token (obtenu via TokenClient prompt), validation via l'API userinfo de Google
+        # 1. Validation via google-auth library si disponible
+        if GOOGLE_AUTH_LIB_AVAILABLE and google_id_token and google_requests:
+            try:
+                google_user_info = google_id_token.verify_oauth2_token(
+                    token,
+                    google_requests.Request(),
+                    client_id
+                )
+            except Exception:
+                google_user_info = None
+
+        # 2. Validation via Google tokeninfo API (id_token standard)
+        if not google_user_info:
             try:
                 req = urllib.request.Request(
-                    'https://www.googleapis.com/oauth2/v3/userinfo',
-                    headers={'Authorization': f'Bearer {token}'}
+                    f'https://oauth2.googleapis.com/tokeninfo?id_token={token}',
+                    headers={'User-Agent': 'Exile-Backend'}
                 )
                 with urllib.request.urlopen(req, timeout=10) as response:
                     if response.status == 200:
-                        google_user_info = json.loads(response.read().decode('utf-8'))
+                        data = json.loads(response.read().decode('utf-8'))
+                        if data.get('email'):
+                            google_user_info = data
+            except Exception:
+                pass
+
+        # 3. Validation via Google userinfo API (access_token OAuth2)
+        if not google_user_info:
+            try:
+                req = urllib.request.Request(
+                    'https://www.googleapis.com/oauth2/v3/userinfo',
+                    headers={
+                        'Authorization': f'Bearer {token}',
+                        'User-Agent': 'Exile-Backend'
+                    }
+                )
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    if response.status == 200:
+                        data = json.loads(response.read().decode('utf-8'))
+                        if data.get('email'):
+                            google_user_info = data
             except Exception as ex:
                 return Response(
-                    {"error": f"Jeton Google invalide ou expiré : {str(e)} / {str(ex)}"},
+                    {"error": f"Jeton Google invalide ou expiré : {str(ex)}"},
                     status=status.HTTP_401_UNAUTHORIZED
                 )
 
         if not google_user_info or not google_user_info.get('email'):
             return Response(
-                {"error": "Impossible de récupérer l'adresse e-mail vérifiée depuis Google."},
+                {"error": "Impossible de valider le jeton Google ou de récupérer l'adresse e-mail vérifiée."},
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -1203,7 +1235,7 @@ class GoogleAuthView(generics.GenericAPIView):
         full_name = google_user_info.get('name') or f"{google_user_info.get('given_name', '')} {google_user_info.get('family_name', '')}".strip() or 'Utilisateur Google'
         avatar_url = google_user_info.get('picture')
 
-        # 3. Vérifier si l'utilisateur existe déjà
+        # 4. Vérifier si l'utilisateur existe déjà dans la base de données
         user = CustomUser.objects.filter(email__iexact=email).first()
 
         if user:
@@ -1214,7 +1246,14 @@ class GoogleAuthView(generics.GenericAPIView):
                     status=status.HTTP_403_FORBIDDEN
                 )
 
-            # Mettre à jour les infos si nécessaire
+            # Persister ou synchroniser le profil dans la base de données
+            from profil.models import Profil
+            profil, _ = Profil.objects.get_or_create(user=user)
+            if avatar_url and not profil.photo:
+                profil.photo = avatar_url
+                profil.save(update_fields=['photo'])
+
+            # Mettre à jour la session dans la base de données
             user.last_login_time = timezone.now()
             user.last_login_ip = get_client_ip_and_device(request)[0]
             user.save(update_fields=['last_login_time', 'last_login_ip'])
@@ -1233,11 +1272,11 @@ class GoogleAuthView(generics.GenericAPIView):
                     "username": user.username,
                     "email": user.email,
                     "full_name": user.full_name,
-                    "avatarUrl": avatar_url or getattr(user, 'photo_url', None) or getattr(user, 'photo', None)
+                    "avatarUrl": avatar_url or getattr(profil, 'photo', None) or getattr(user, 'photo_url', None) or getattr(user, 'photo', None)
                 }
             }, status=status.HTTP_200_OK)
 
-        # 4. Nouvel utilisateur : Vérifier si les 3 champs requis sont envoyés
+        # 5. Nouvel utilisateur : Vérifier si les 3 champs requis sont envoyés
         birth_date = request.data.get('birth_date')
         gender = request.data.get('gender')
         profession = request.data.get('profession')
@@ -1273,7 +1312,7 @@ class GoogleAuthView(generics.GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        # 5. Création sécurisée du compte (aucun mot de passe trivial n'est utilisé)
+        # 6. Création sécurisée du compte dans la base de données
         name_parts = full_name.split()
         if len(name_parts) >= 2:
             first_name = name_parts[0].capitalize()
@@ -1292,7 +1331,7 @@ class GoogleAuthView(generics.GenericAPIView):
             username = f"{clean_base}{counter}"
             counter += 1
 
-        # Création de l'utilisateur avec un mot de passe fort non utilisable directement
+        # Création de l'utilisateur avec mot de passe fort non utilisable
         new_user = CustomUser(
             email=email,
             username=username,
@@ -1304,8 +1343,17 @@ class GoogleAuthView(generics.GenericAPIView):
             last_login_time=timezone.now(),
             last_login_ip=get_client_ip_and_device(request)[0]
         )
-        new_user.set_unusable_password()  # Sécurisé: aucun mot de passe généré côté client
+        new_user.set_unusable_password()
         new_user.save()
+
+        # Enregistrer et persister obligatoirement le Profil associé dans la base de données
+        from profil.models import Profil
+        Profil.objects.create(
+            user=new_user,
+            photo=avatar_url or '',
+            profession=profession,
+            speciality=speciality
+        )
 
         # Diffuser l'événement de création de compte
         try:
@@ -1337,6 +1385,7 @@ class GoogleAuthView(generics.GenericAPIView):
                 "avatarUrl": avatar_url
             }
         }, status=status.HTTP_201_CREATED)
+
 
 
 

@@ -16,6 +16,22 @@ from profil.models import Profil
 
 User = get_user_model()
 
+def get_user_avatar_url(profil, request=None):
+    if not profil or not getattr(profil, 'photo', None):
+        return None
+    raw = str(profil.photo).strip()
+    if not raw:
+        return None
+    if raw.startswith('http://') or raw.startswith('https://'):
+        return raw
+    supabase_url = getattr(settings, 'SUPABASE_URL', '')
+    if supabase_url:
+        return f"{supabase_url.rstrip('/')}/storage/v1/object/public/Exile_images/{raw.lstrip('/')}"
+    if request:
+        return request.build_absolute_uri(f"/media/images/{raw.lstrip('/')}")
+    return f"/media/images/{raw.lstrip('/')}"
+
+
 class AbonnementViewSet(viewsets.ModelViewSet):
     serializer_class = AbonnementSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -120,18 +136,19 @@ class AbonnementViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=['get'], url_path='subscribers')
     def subscribers(self, request):
         """
-        Retourne la liste détaillée des abonnés de l'utilisateur connecté.
+        Retourne la liste détaillée des abonnés de l'utilisateur connecté depuis la base de données.
         """
         subs = Abonnement.objects.filter(professionnel=request.user).select_related('user', 'user__profil')
         data = []
         for s in subs:
             p = getattr(s.user, 'profil', None)
+            avatar_url = get_user_avatar_url(p, request)
             data.append({
                 "id": s.user.id,
                 "username": s.user.username,
-                "name": f"{p.first_name or ''} {p.last_name or ''}".strip() if p else s.user.get_full_name() or s.user.username,
-                "avatar": p.photo.url if (p and p.photo) else None,
-                "profession": getattr(p, 'profession', 'Membre') if p else 'Membre',
+                "name": s.user.get_full_name() or s.user.username,
+                "avatar": avatar_url,
+                "profession": getattr(p, 'profession', 'Membre') or 'Membre',
                 "subscribed_at": s.created_at
             })
         return Response({
@@ -152,19 +169,14 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 p = getattr(u, 'profil', None)
                 subs_cnt = Abonnement.objects.filter(professionnel=u).count()
                 videos_cnt = Video.objects.filter(owner=u, is_public=True).count()
-                avatar_url = None
-                if p and getattr(p, 'photo', None):
-                    try:
-                        avatar_url = p.photo.url
-                    except Exception:
-                        avatar_url = None
+                avatar_url = get_user_avatar_url(p, request)
                 data.append({
                     "id": u.id,
                     "username": u.username,
-                    "name": f"{getattr(p, 'first_name', '') or ''} {getattr(p, 'last_name', '') or ''}".strip() if p else u.get_full_name() or u.username,
+                    "name": u.get_full_name() or u.username,
                     "avatar": avatar_url,
                     "profession": getattr(p, 'profession', 'Professionnel') if p else 'Professionnel',
-                    "speciality": getattr(p, 'specialite', '') if p else '',
+                    "speciality": getattr(p, 'speciality', '') if p else '',
                     "subscribers_count": subs_cnt,
                     "videos_count": videos_cnt
                 })

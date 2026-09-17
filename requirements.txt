@@ -30,6 +30,8 @@ supabase==2.31.0
 channels==4.2.0
 daphne==4.1.2
 requests>=2.31.0
+google-auth>=2.28.0
+google-auth-httplib2>=0.2.0
 
 
 
