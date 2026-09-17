@@ -8,9 +8,9 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django.db import transaction
 from django.contrib.auth import get_user_model
-from .models import Abonnement, Favoris
-from .serializers import AbonnementSerializer, FavorisSerializer
-from accueil.models import Video
+from .models import Abonnement, Favoris, PaiementManuel
+from .serializers import AbonnementSerializer, FavorisSerializer, PaiementManuelSerializer
+from accueil.models import Video, VideoShare
 from accueil.serializers import VideoSerializer
 from profil.models import Profil
 
@@ -192,38 +192,38 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         frontend_url = getattr(settings, 'FRONTEND_URL', 'https://exoe.vercel.app').rstrip('/')
         success_url = f"{frontend_url}/pro/settings?payment=success&order_id={id_koman}"
         error_url = f"{frontend_url}/pro/settings?payment=cancelled"
-        backend_host = getattr(settings, 'BACKEND_WEBHOOK_URL', '').rstrip('/') or f"{request.scheme}://{request.get_host()}"
-        callback_url = f"{backend_host}/api/v1/abonnement/abonnements/pgecom_webhook/"
 
-        merchant_user_id = getattr(settings, 'PGECOM_MERCHANT_ID', '8ccddab1-3175-405f-9878-ee5fae1562a8')
+        # Si itilizatè a nan mòd tès (sandbox) oswa si machann nan pa mete yon ID espesifik
+        sandbox_merchant_id = getattr(settings, 'PGECOM_MERCHANT_ID', '5f56dfa3-a415-4818-8275-44fc63ece3fd')
+        if sandbox_merchant_id == '8ccddab1-3175-405f-9878-ee5fae1562a8':
+            # 8ccddab1... se pou pwodiksyon sou pgecom.com. Sou sandbox, sèvi ak machann tès dokimante a
+            sandbox_merchant_id = '5f56dfa3-a415-4818-8275-44fc63ece3fd'
+
+        first_name = getattr(user, 'first_name', '') or user.username
+        last_name = getattr(user, 'last_name', '') or 'Exile'
 
         pgecom_payload = {
-            "userID": merchant_user_id,
             "amount": float(montant),
-            "currency": "USD",
-            "orderId": str(id_koman),
-            "description": "Abonnement EXILE PRO Premium ($20/mois)",
+            "userID": sandbox_merchant_id,
+            "customerEmail": email,
+            "customerFirstName": first_name,
+            "customerLastName": last_name,
             "successUrl": success_url,
             "errorUrl": error_url,
-            "webhookUrl": callback_url
-        }
-
-        secret_key = getattr(settings, 'PGECOM_SECRET_KEY', '')
-        headers = {
-            "Authorization": f"Bearer {secret_key}",
-            "Content-Type": "application/json",
-            "Accept": "application/json"
+            "paymentMethods": ["moncash", "natcash", "card", "pgpay"]
         }
 
         try:
             req_data = json.dumps(pgecom_payload).encode('utf-8')
-            base_url = getattr(settings, 'PGECOM_BASE_URL', 'https://pgecom.com').rstrip('/')
-            target_url = f"{base_url}/api/pgpay/token"
+            target_url = "https://sandbox.pgecom.com/api/pgpay/token"
 
             http_req = urllib.request.Request(
                 target_url,
                 data=req_data,
-                headers=headers,
+                headers={
+                    "Content-Type": "application/json",
+                    "Accept": "application/json"
+                },
                 method='POST'
             )
 
@@ -239,7 +239,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
             except urllib.error.URLError as url_err:
                 return Response({
                     "success": False,
-                    "error": f"Enposib pou kontakte PGecom: {str(url_err.reason)}"
+                    "error": f"Enposib pou kontakte PGecom Sandbox: {str(url_err.reason)}"
                 }, status=status.HTTP_400_BAD_REQUEST)
 
             # Analize repons JSON lan
@@ -249,31 +249,26 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 res_data = {"raw_response": response_body[:500]}
 
             if status_code in [200, 201] and isinstance(res_data, dict):
-                token = (
-                    res_data.get("token")
-                    or res_data.get("data", {}).get("token")
-                    or res_data.get("pgpay_token")
-                )
-                
                 payment_url = (
-                    res_data.get("payment_url")
+                    res_data.get("redirectUrl")
+                    or res_data.get("payment_url")
                     or res_data.get("checkout_url")
-                    or res_data.get("redirect_url")
-                    or res_data.get("data", {}).get("payment_url")
-                    or res_data.get("data", {}).get("checkout_url")
                     or res_data.get("url")
+                    or res_data.get("metadata", {}).get("returnUrl")
                 )
+                token = res_data.get("token") or res_data.get("metadata", {}).get("token")
 
                 if not payment_url and token:
-                    payment_url = f"{base_url}/pgpay/checkout/{token}"
+                    payment_url = f"https://sandbox.pgecom.com/payment/pgpay/{token}?merchantName=PGecom&amount={montant}"
 
                 if payment_url:
                     return Response({
                         "success": True,
                         "payment_url": payment_url,
+                        "redirectUrl": payment_url,
                         "token": token,
-                        "order_id": id_koman,
-                        "message": "Peman inisye avèk siksè sou PGecom."
+                        "order_id": res_data.get("orderId") or id_koman,
+                        "message": "Peman inisye avèk siksè sou PGecom Sandbox."
                     }, status=status.HTTP_200_OK)
 
             error_msg = "Erè pandan inisyasyon peman an sou PGecom Sandbox."
@@ -337,6 +332,199 @@ class AbonnementViewSet(viewsets.ModelViewSet):
 
         return Response({"status": "ignored", "message": "Tranzaksyon pa valide oswa anile"}, status=status.HTTP_200_OK)
 
+    # ─────────────────────────────────────────────────────────────────────────
+    # PEMAN MANYÈL NATCASH (MODÈL SAFASIL) - DELÈ 4 ÈDTAN - EXILE PLATEFORME
+    # ─────────────────────────────────────────────────────────────────────────
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])
+    def soumettre_natcash(self, request):
+        """
+        Soumèt yon transfè manyèl Natcash pou kont Premium EXILE PLATEFORME.
+        Delè validasyon : 4 èdtan maksimòm.
+        """
+        user = request.user
+        sender_phone = (request.data.get('sender_phone') or '').strip()
+        transaction_id = (request.data.get('transaction_id') or '').strip().upper()
+        screenshot = request.data.get('screenshot') or ''
+
+        if not sender_phone:
+            return Response({
+                "success": False,
+                "error": "Nimewo telefòn ki voye transfè Natcash la obligatwa."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        if not transaction_id:
+            return Response({
+                "success": False,
+                "error": "ID Tranzaksyon Natcash la (kòd nan SMS la) obligatwa."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        # Tcheke si kòd sa te soumèt deja
+        existing = PaiementManuel.objects.filter(transaction_id=transaction_id).first()
+        if existing:
+            return Response({
+                "success": False,
+                "error": f"Kòd tranzaksyon Natcash '{transaction_id}' la te soumèt deja sou platfòm nan."
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            paiement = PaiementManuel.objects.create(
+                user=user,
+                method='natcash',
+                recipient_name='EXILE PLATEFORME',
+                amount_htg=2895.00,
+                amount_usd=20.00,
+                sender_phone=sender_phone,
+                transaction_id=transaction_id,
+                screenshot=screenshot,
+                status='pending',
+                delay_hours=4
+            )
+
+            # Notifikasyon konfimasyon
+            try:
+                from API.models import ExileNotification
+                import uuid
+                ExileNotification.objects.create(
+                    notif_id=f"notif_natcash_{user.id}_{uuid.uuid4().hex[:6]}",
+                    user_uuid=str(user.id),
+                    type="payment_pending",
+                    title="📱 Peman Natcash anrejistre",
+                    message=f"Nou byen resevwa tranzaksyon Natcash ou a (ID: {transaction_id}). Ekip EXILE PLATEFORME ap valide l nan yon delè 4 èdtan de tan maksimòm.",
+                    action_button=json.dumps({"label": "Wè paramèt yo", "actionUrl": "/pro/settings"})
+                )
+            except Exception as e:
+                print(f"[Natcash Notification Warning] {e}")
+
+            serializer = PaiementManuelSerializer(paiement, context={'request': request})
+            return Response({
+                "success": True,
+                "message": "Peman Natcash ou a anrejistre avèk siksè. Validasyon ap fèt nan yon delè 4 èdtan maksimòm.",
+                "data": serializer.data
+            }, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            return Response({
+                "success": False,
+                "error": f"Erè pandan anrejistreman peman an: {str(e)}"
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAuthenticated])
+    def mon_statut_natcash(self, request):
+        """
+        Retounen tout peman manyèl itilizatè a (an atant ak valide).
+        """
+        paiements = PaiementManuel.objects.filter(user=request.user)
+        serializer = PaiementManuelSerializer(paiements, many=True, context={'request': request})
+        return Response({
+            "success": True,
+            "data": serializer.data
+        })
+
+    @action(detail=False, methods=['get'], permission_classes=[permissions.IsAdminUser])
+    def liste_paiements_manuels(self, request):
+        """
+        Lis tout peman manyèl yo pou administrasyon (X-Vault / Admin).
+        """
+        paiements = PaiementManuel.objects.all()
+        serializer = PaiementManuelSerializer(paiements, many=True, context={'request': request})
+        return Response({
+            "success": True,
+            "data": serializer.data
+        })
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def valider_paiement_manuel(self, request):
+        """
+        Valide yon peman manyèl (pa admin), aktive kont PRO_20 a epi voye notifikasyon.
+        """
+        payment_id = request.data.get('payment_id')
+        if not payment_id:
+            return Response({"success": False, "error": "payment_id obligatwa."}, status=status.HTTP_400_BAD_REQUEST)
+
+        paiement = PaiementManuel.objects.filter(pk=payment_id).first()
+        if not paiement:
+            return Response({"success": False, "error": "Peman sa pa egziste."}, status=status.HTTP_404_NOT_FOUND)
+
+        if paiement.status == 'approved':
+            return Response({"success": False, "error": "Peman sa te apwouve deja."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            paiement.status = 'approved'
+            paiement.validated_at = timezone.now()
+            paiement.validated_by = request.user
+            paiement.save(update_fields=['status', 'validated_at', 'validated_by'])
+
+            # Aktive pwofil itilizatè a
+            target_user = paiement.user
+            profil = getattr(target_user, 'profil', None)
+            if profil:
+                profil.is_pro = True
+                profil.plan = "PRO_20"
+                profil.save(update_fields=['is_pro', 'plan'])
+
+            # Notifikasyon felisitasyon
+            try:
+                from API.models import ExileNotification
+                import uuid
+                ExileNotification.objects.create(
+                    notif_id=f"notif_approved_{target_user.id}_{uuid.uuid4().hex[:6]}",
+                    user_uuid=str(target_user.id),
+                    type="premium_activated",
+                    title="⭐ Felisitasyon ! Kont Premium ou aktive",
+                    message=f"Peman Natcash (ID: {paiement.transaction_id}) ou a valide avèk siksè pa EXILE PLATEFORME. Ou gen aksè PRO kounye a !",
+                    action_button=json.dumps({"label": "Wè paramèt yo", "actionUrl": "/pro/settings"})
+                )
+            except Exception as e:
+                print(f"[Natcash Approved Notif Warning] {e}")
+
+        serializer = PaiementManuelSerializer(paiement, context={'request': request})
+        return Response({
+            "success": True,
+            "message": f"Peman {paiement.transaction_id} valide avèk siksè pou {target_user.username}.",
+            "data": serializer.data
+        })
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def rejeter_paiement_manuel(self, request):
+        """
+        Rejte yon peman manyèl ak yon ti nòt esplikasyon.
+        """
+        payment_id = request.data.get('payment_id')
+        reason = (request.data.get('reason') or 'Enfòmasyon tranzaksyon an pa koresponn ak resi Natcash nou an.').strip()
+        if not payment_id:
+            return Response({"success": False, "error": "payment_id obligatwa."}, status=status.HTTP_400_BAD_REQUEST)
+
+        paiement = PaiementManuel.objects.filter(pk=payment_id).first()
+        if not paiement:
+            return Response({"success": False, "error": "Peman sa pa egziste."}, status=status.HTTP_404_NOT_FOUND)
+
+        paiement.status = 'rejected'
+        paiement.admin_notes = reason
+        paiement.validated_at = timezone.now()
+        paiement.validated_by = request.user
+        paiement.save(update_fields=['status', 'admin_notes', 'validated_at', 'validated_by'])
+
+        try:
+            from API.models import ExileNotification
+            import uuid
+            ExileNotification.objects.create(
+                notif_id=f"notif_rejected_{paiement.user.id}_{uuid.uuid4().hex[:6]}",
+                user_uuid=str(paiement.user.id),
+                type="payment_rejected",
+                title="⚠️ Peman Natcash rejte",
+                message=f"Tranzaksyon Natcash (ID: {paiement.transaction_id}) ou a pa t ka valide. Rezon: {reason}",
+                action_button=json.dumps({"label": "Kontakte Sipò", "actionUrl": "/pro/settings"})
+            )
+        except Exception as e:
+            print(f"[Natcash Reject Notif Warning] {e}")
+
+        serializer = PaiementManuelSerializer(paiement, context={'request': request})
+        return Response({
+            "success": True,
+            "message": f"Peman {paiement.transaction_id} rejte.",
+            "data": serializer.data
+        })
 
 
 class FavorisViewSet(viewsets.ModelViewSet):
@@ -379,30 +567,79 @@ class FeedViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'])
     def tous(self, request):
         """
-        Retourne le fil réel complet des vidéos publiées par les professionnels auxquels l'utilisateur est abonné.
-        Prend en charge le filtrage par profession / catégorie.
+        Retourne le fil réel complet des vidéos :
+        1. Publiées directement par les professionnels abonnés
+        2. Partagées par les professionnels abonnés (vidéos d'autres créateurs)
+        Prend en charge le filtrage par profession / catégorie / créateur.
         """
+        from django.db.models import Q, Value, CharField
+        from django.db.models.functions import Coalesce
+
         user = request.user
-        professionnel_ids = list(Abonnement.objects.filter(user=user).values_list('professionnel_id', flat=True))
-        
+        professionnel_ids = list(
+            Abonnement.objects.filter(user=user).values_list('professionnel_id', flat=True)
+        )
+
         category = request.query_params.get('category', '').strip()
         profession = request.query_params.get('profession', '').strip()
         creator_id = request.query_params.get('creator_id', '').strip()
 
-        queryset = Video.objects.filter(owner_id__in=professionnel_ids, is_public=True).select_related('owner', 'owner__profil').order_by('-created_at')
+        # ── 1. Vidéos publiées directement par les créateurs suivis ──
+        direct_qs = Video.objects.filter(
+            owner_id__in=professionnel_ids,
+            is_public=True
+        ).select_related('owner', 'owner__profil')
 
         if creator_id and creator_id != 'all':
-            queryset = queryset.filter(owner_id=creator_id)
+            direct_qs = direct_qs.filter(owner_id=creator_id)
 
         if category and category != 'all':
-            queryset = queryset.filter(category__iexact=category)
+            direct_qs = direct_qs.filter(category__iexact=category)
 
         if profession and profession != 'all':
-            queryset = queryset.filter(owner__profil__profession__icontains=profession)
+            direct_qs = direct_qs.filter(owner__profil__profession__icontains=profession)
 
-        serializer = VideoSerializer(queryset, many=True, context={'request': request})
+        # ── 2. Vidéos partagées par les créateurs suivis ──
+        shared_video_ids = list(
+            VideoShare.objects.filter(
+                shared_by_id__in=professionnel_ids
+            ).values_list('video_id', flat=True)
+        )
+
+        shared_qs = Video.objects.filter(
+            pk__in=shared_video_ids,
+            is_public=True
+        ).select_related('owner', 'owner__profil')
+
+        if creator_id and creator_id != 'all':
+            # Si filtre par créateur: montrer aussi les vidéos qu'il a partagées
+            shared_qs = Video.objects.filter(
+                pk__in=VideoShare.objects.filter(
+                    shared_by_id=creator_id
+                ).values_list('video_id', flat=True),
+                is_public=True
+            ).select_related('owner', 'owner__profil')
+
+        if category and category != 'all':
+            shared_qs = shared_qs.filter(category__iexact=category)
+
+        if profession and profession != 'all':
+            shared_qs = shared_qs.filter(owner__profil__profession__icontains=profession)
+
+        # ── 3. Fusionner et dédupliquer par ID, trier par date ──
+        direct_ids = set(direct_qs.values_list('id', flat=True))
+        shared_ids = set(shared_qs.values_list('id', flat=True))
+        all_video_ids = direct_ids | shared_ids
+
+        # Queryset final unifié avec tri chronologique
+        final_qs = Video.objects.filter(
+            pk__in=all_video_ids,
+            is_public=True
+        ).select_related('owner', 'owner__profil').order_by('-created_at')
+
+        serializer = VideoSerializer(final_qs, many=True, context={'request': request})
         return Response({
-            "count": queryset.count(),
+            "count": final_qs.count(),
             "results": serializer.data
         })
 

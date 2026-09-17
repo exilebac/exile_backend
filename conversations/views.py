@@ -123,6 +123,14 @@ class ConversationViewSet(viewsets.ModelViewSet):
         conversation.save()
         return Response({'is_pinned': conversation.is_pinned})
 
+    @action(detail=True, methods=['post'])
+    def toggle_archive(self, request, pk=None):
+        """Toggle conversation archive status"""
+        conversation = self.get_object()
+        conversation.is_archived = not conversation.is_archived
+        conversation.save()
+        return Response({'is_archived': conversation.is_archived})
+
 class MessageViewSet(viewsets.ModelViewSet):
     serializer_class = MessageSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -153,6 +161,12 @@ class MessageViewSet(viewsets.ModelViewSet):
             channel_layer = get_channel_layer()
             if channel_layer:
                 avatar = get_user_avatar_url(self.request.user) or ''
+                reply_preview_data = None
+                if msg.reply_to:
+                    reply_preview_data = {
+                        'sender_name': msg.reply_to.sender.full_name or msg.reply_to.sender.username,
+                        'content': msg.reply_to.content
+                    }
                 async_to_sync(channel_layer.group_send)(
                     f'chat_{conversation.id}',
                     {
@@ -175,7 +189,8 @@ class MessageViewSet(viewsets.ModelViewSet):
                         'created_at': msg.created_at.isoformat(),
                         'read': False,
                         'is_important': msg.is_important,
-                        'reply_to_id': None,
+                        'reply_to_id': str(msg.reply_to.id) if msg.reply_to else None,
+                        'reply_preview': reply_preview_data,
                     }
                 )
         except Exception as e:

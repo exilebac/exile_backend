@@ -139,6 +139,22 @@ class ProfilViewSet(viewsets.ModelViewSet):
                 profil.website = request.data.get('website')
                 profil.save(update_fields=['website'])
 
+            # Mise à jour du username (avec contrôle de 30 jours via can_update_name)
+            if 'username' in request.data:
+                raw_u = str(request.data.get('username', '')).strip()
+                clean_u = raw_u.lstrip('@')
+                current_clean = (request.user.username or '').lstrip('@')
+                if clean_u and clean_u != current_clean:
+                    if hasattr(request.user, 'can_update_name') and not request.user.can_update_name():
+                        return Response({"detail": "Vous pouvez modifier votre nom d'utilisateur seulement une fois tous les 30 jours."}, status=400)
+                    from django.contrib.auth import get_user_model
+                    User = get_user_model()
+                    if User.objects.filter(username__iexact=f"@{clean_u}").exclude(id=request.user.id).exists() or User.objects.filter(username__iexact=clean_u).exclude(id=request.user.id).exists():
+                        return Response({"detail": "Ce nom d'utilisateur est déjà utilisé par un autre membre."}, status=400)
+                    request.user.username = f"@{clean_u}"
+                    request.user.last_name_update = timezone.now()
+                    request.user.save(update_fields=['username', 'last_name_update'])
+
             if 'who_can_contact' in request.data:
                 wcc = request.data.get('who_can_contact')
                 if wcc in ['everyone', 'followers', 'verified_pro', 'nobody']:

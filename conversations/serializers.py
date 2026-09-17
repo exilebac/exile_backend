@@ -53,13 +53,32 @@ class MessageSerializer(serializers.ModelSerializer):
     sender_username = serializers.CharField(source='sender.username', read_only=True)
     sender_name = serializers.CharField(source='sender.full_name', read_only=True)
     sender_avatar = serializers.SerializerMethodField()
+    reply_to_id = serializers.PrimaryKeyRelatedField(
+        source='reply_to',
+        queryset=Message.objects.all(),
+        required=False,
+        allow_null=True
+    )
+    reply_preview = serializers.SerializerMethodField()
 
     def get_sender_avatar(self, obj):
         return get_user_avatar_url(obj.sender)
+
+    def get_reply_preview(self, obj):
+        if obj.reply_to:
+            return {
+                'sender_name': obj.reply_to.sender.full_name or obj.reply_to.sender.username,
+                'content': obj.reply_to.content
+            }
+        return None
     
     class Meta:
         model = Message
-        fields = ['id', 'conversation', 'sender', 'sender_id', 'sender_username', 'sender_name', 'sender_avatar', 'content', 'is_important', 'read', 'created_at']
+        fields = [
+            'id', 'conversation', 'sender', 'sender_id', 'sender_username',
+            'sender_name', 'sender_avatar', 'content', 'reply_to', 'reply_to_id',
+            'reply_preview', 'is_important', 'read', 'created_at'
+        ]
         read_only_fields = ['sender', 'created_at']
 
 class ConversationSerializer(serializers.ModelSerializer):
@@ -71,7 +90,7 @@ class ConversationSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = Conversation
-        fields = ['id', 'participants', 'messages', 'participant_info', 'is_pinned', 'created_at', 'updated_at', 'last_message', 'unread_count']
+        fields = ['id', 'participants', 'messages', 'participant_info', 'is_pinned', 'is_archived', 'created_at', 'updated_at', 'last_message', 'unread_count']
     
     def get_last_message(self, obj):
         try:
@@ -104,6 +123,8 @@ class CreateConversationSerializer(serializers.Serializer):
     initial_message = serializers.CharField(required=False, allow_blank=True)
 
 class CreateMessageSerializer(serializers.ModelSerializer):
+    reply_to = serializers.PrimaryKeyRelatedField(queryset=Message.objects.all(), required=False, allow_null=True)
+
     class Meta:
         model = Message
-        fields = ['conversation', 'content', 'is_important']
+        fields = ['conversation', 'content', 'reply_to', 'is_important']

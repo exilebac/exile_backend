@@ -1,6 +1,39 @@
 from rest_framework import serializers
-from .models import Abonnement, Favoris
+from .models import Abonnement, Favoris, PaiementManuel
 from accueil.serializers import VideoSerializer
+
+class PaiementManuelSerializer(serializers.ModelSerializer):
+    username = serializers.CharField(source='user.username', read_only=True)
+    user_email = serializers.CharField(source='user.email', read_only=True)
+    full_name = serializers.CharField(source='user.get_full_name', read_only=True)
+
+    class Meta:
+        model = PaiementManuel
+        fields = [
+            'id',
+            'user',
+            'username',
+            'user_email',
+            'full_name',
+            'method',
+            'recipient_name',
+            'amount_htg',
+            'amount_usd',
+            'sender_phone',
+            'transaction_id',
+            'screenshot',
+            'status',
+            'delay_hours',
+            'admin_notes',
+            'created_at',
+            'validated_at',
+            'validated_by',
+        ]
+        read_only_fields = [
+            'id', 'user', 'recipient_name', 'amount_htg', 'amount_usd',
+            'status', 'delay_hours', 'created_at', 'validated_at', 'validated_by'
+        ]
+
 
 class AbonnementSerializer(serializers.ModelSerializer):
     professionnel_id = serializers.IntegerField(source='professionnel.id', read_only=True)
@@ -31,12 +64,12 @@ class AbonnementSerializer(serializers.ModelSerializer):
         ]
 
     def get_professionnel_name(self, obj):
-        profil = getattr(obj.professionnel, 'profil', None)
-        if profil:
-            fn = f"{profil.first_name or ''} {profil.last_name or ''}".strip()
-            if fn:
-                return fn
-        return obj.professionnel.get_full_name() or obj.professionnel.username
+        # Profil model has no first_name/last_name — name is on the User model
+        full_name = obj.professionnel.get_full_name()
+        if full_name and full_name.strip():
+            return full_name.strip()
+        # Fallback: check if profil has a display name via username
+        return obj.professionnel.username
 
     def get_professionnel_avatar(self, obj):
         profil = getattr(obj.professionnel, 'profil', None)

@@ -7,9 +7,10 @@ demande_router = DefaultRouter()
 demande_router.register(r'', DemandeViewSet, basename='demande')
 
 from rest_framework_simplejwt.views import TokenRefreshView
-from users.views import CustomLoginView, VerifyTwoFactorLoginView
+from users.views import CustomLoginView, VerifyTwoFactorLoginView, GoogleAuthView
 
 urlpatterns = [
+    path('auth/google/', GoogleAuthView.as_view(), name='api_auth_google'),
     path('users/', include('users.urls')),
     path('login/', CustomLoginView.as_view(), name='api_login'),
     path('login/verify-2fa/', VerifyTwoFactorLoginView.as_view(), name='api_login_verify_2fa'),

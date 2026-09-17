@@ -61,3 +61,32 @@ class VideoView(models.Model):
 
     def __str__(self):
         return f"View on {self.video} at {self.created_at}"
+
+
+class VideoShare(models.Model):
+    """
+    Enregistre chaque partage d'une vidéo par un utilisateur.
+    Quand un utilisateur B partage une vidéo, les abonnés de B voient cette vidéo dans leur fil.
+    """
+    video = models.ForeignKey(Video, on_delete=models.CASCADE, related_name='shares_set')
+    shared_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='shared_videos'
+    )
+    shared_at = models.DateTimeField(auto_now_add=True)
+    note = models.TextField(blank=True, default='')  # Commentaire optionnel lors du partage
+
+    class Meta:
+        # Un utilisateur ne peut partager la même vidéo qu'une seule fois
+        constraints = [
+            models.UniqueConstraint(fields=['video', 'shared_by'], name='unique_user_video_share')
+        ]
+        indexes = [
+            models.Index(fields=['shared_by', 'shared_at']),
+            models.Index(fields=['video', 'shared_by']),
+        ]
+        ordering = ['-shared_at']
+
+    def __str__(self):
+        return f"{self.shared_by.username} shared '{self.video.title}' at {self.shared_at}"

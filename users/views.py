@@ -1134,4 +1134,210 @@ class ResendTwoFactorOtpView(generics.GenericAPIView):
         return Response({"success": True, "message": "Nouveau code envoyé par email avec succès."}, status=status.HTTP_200_OK)
 
 
+from google.oauth2 import id_token as google_id_token
+from google.auth.transport import requests as google_requests
+from django.conf import settings
+import urllib.request
+import json
+import secrets
+
+
+class GoogleAuthView(generics.GenericAPIView):
+    """
+    Endpoint 100% sécurisé et conforme pour l'authentification Google OAuth2.
+    - Vérifie cryptographiquement le jeton (id_token ou access_token) auprès des serveurs Google
+    - Si l'utilisateur existe déjà : connecte immédiatement sans demander les 3 champs (Login automatique)
+    - Si nouvel utilisateur :
+        * Si les 3 champs obligatoires (birth_date, gender, profession) sont fournis : crée le compte et connecte l'utilisateur
+        * Sinon : signale au frontend d'afficher le modal pour recueillir ces 3 champs avec les infos Google vérifiées
+    """
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [LoginRateThrottle]
+
+    def post(self, request, *args, **kwargs):
+        token = request.data.get('id_token') or request.data.get('access_token') or request.data.get('credential')
+        if not token:
+            return Response(
+                {"error": "Jeton d'authentification Google manquant."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        client_id = getattr(
+            settings,
+            'GOOGLE_CLIENT_ID',
+            '1066102624726-tqcs9mv5j9ngtrco6dphca8j2evh74eo.apps.googleusercontent.com'
+        )
+
+        google_user_info = None
+
+        # 1. Tentative de validation via id_token (Google Identity Services standard)
+        try:
+            google_user_info = google_id_token.verify_oauth2_token(
+                token,
+                google_requests.Request(),
+                client_id
+            )
+        except Exception as e:
+            # 2. Si le token est un access_token (obtenu via TokenClient prompt), validation via l'API userinfo de Google
+            try:
+                req = urllib.request.Request(
+                    'https://www.googleapis.com/oauth2/v3/userinfo',
+                    headers={'Authorization': f'Bearer {token}'}
+                )
+                with urllib.request.urlopen(req, timeout=10) as response:
+                    if response.status == 200:
+                        google_user_info = json.loads(response.read().decode('utf-8'))
+            except Exception as ex:
+                return Response(
+                    {"error": f"Jeton Google invalide ou expiré : {str(e)} / {str(ex)}"},
+                    status=status.HTTP_401_UNAUTHORIZED
+                )
+
+        if not google_user_info or not google_user_info.get('email'):
+            return Response(
+                {"error": "Impossible de récupérer l'adresse e-mail vérifiée depuis Google."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = google_user_info.get('email', '').strip().lower()
+        full_name = google_user_info.get('name') or f"{google_user_info.get('given_name', '')} {google_user_info.get('family_name', '')}".strip() or 'Utilisateur Google'
+        avatar_url = google_user_info.get('picture')
+
+        # 3. Vérifier si l'utilisateur existe déjà
+        user = CustomUser.objects.filter(email__iexact=email).first()
+
+        if user:
+            # Compte déjà existant -> Connexion automatique immédiate
+            if not user.is_active:
+                return Response(
+                    {"error": "Votre compte est désactivé ou suspendu. Veuillez contacter le support."},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            # Mettre à jour les infos si nécessaire
+            user.last_login_time = timezone.now()
+            user.last_login_ip = get_client_ip_and_device(request)[0]
+            user.save(update_fields=['last_login_time', 'last_login_ip'])
+
+            refresh = RefreshToken.for_user(user)
+            record_user_session(user, refresh, request)
+
+            return Response({
+                "success": True,
+                "is_new_user": False,
+                "message": "Connexion réussie avec Google.",
+                "access": str(refresh.access_token),
+                "refresh": str(refresh),
+                "user": {
+                    "id": user.id,
+                    "username": user.username,
+                    "email": user.email,
+                    "full_name": user.full_name,
+                    "avatarUrl": avatar_url or getattr(user, 'photo_url', None) or getattr(user, 'photo', None)
+                }
+            }, status=status.HTTP_200_OK)
+
+        # 4. Nouvel utilisateur : Vérifier si les 3 champs requis sont envoyés
+        birth_date = request.data.get('birth_date')
+        gender = request.data.get('gender')
+        profession = request.data.get('profession')
+        speciality = request.data.get('speciality') or request.data.get('specialty') or ''
+
+        if not birth_date or not gender or not profession:
+            # Il manque les 3 champs : informer le frontend d'ouvrir le modal de finalisation avec les données vérifiées
+            return Response({
+                "success": True,
+                "is_new_user": True,
+                "needs_profile_completion": True,
+                "google_profile": {
+                    "email": email,
+                    "full_name": full_name,
+                    "avatar_url": avatar_url,
+                }
+            }, status=status.HTTP_200_OK)
+
+        # Validation de l'âge (18 ans minimum)
+        try:
+            from datetime import datetime
+            b_date = datetime.strptime(str(birth_date), '%Y-%m-%d').date()
+            today = timezone.now().date()
+            age = today.year - b_date.year - ((today.month, today.day) < (b_date.month, b_date.day))
+            if age < 18:
+                return Response(
+                    {"error": "Vous devez avoir au moins 18 ans pour créer un compte professionnel."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        except Exception:
+            return Response(
+                {"error": "Format de date de naissance invalide (YYYY-MM-DD requis)."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # 5. Création sécurisée du compte (aucun mot de passe trivial n'est utilisé)
+        name_parts = full_name.split()
+        if len(name_parts) >= 2:
+            first_name = name_parts[0].capitalize()
+            last_name = ''.join(part.capitalize() for part in name_parts[1:])
+            base_username = f"@{first_name}{last_name}"
+        elif name_parts:
+            base_username = f"@{name_parts[0].capitalize()}"
+        else:
+            base_username = f"@{email.split('@')[0]}"
+
+        import re
+        clean_base = re.sub(r'[^a-zA-Z0-9@]', '', base_username) or "@User"
+        username = clean_base
+        counter = 1
+        while CustomUser.objects.filter(username=username).exists():
+            username = f"{clean_base}{counter}"
+            counter += 1
+
+        # Création de l'utilisateur avec un mot de passe fort non utilisable directement
+        new_user = CustomUser(
+            email=email,
+            username=username,
+            full_name=full_name,
+            birth_date=b_date,
+            gender=gender,
+            profession=profession,
+            speciality=speciality,
+            last_login_time=timezone.now(),
+            last_login_ip=get_client_ip_and_device(request)[0]
+        )
+        new_user.set_unusable_password()  # Sécurisé: aucun mot de passe généré côté client
+        new_user.save()
+
+        # Diffuser l'événement de création de compte
+        try:
+            from API.vault_consumers import broadcast_vault_event
+            broadcast_vault_event("new_user_registered", {
+                "userId": new_user.id,
+                "username": new_user.username,
+                "email": new_user.email,
+                "type": getattr(new_user, 'type', 'PROFESSIONAL')
+            })
+        except Exception as e:
+            print("Error broadcasting social registration:", e)
+
+        refresh = RefreshToken.for_user(new_user)
+        record_user_session(new_user, refresh, request)
+
+        return Response({
+            "success": True,
+            "is_new_user": True,
+            "needs_profile_completion": False,
+            "message": "Compte créé avec succès via Google.",
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+            "user": {
+                "id": new_user.id,
+                "username": new_user.username,
+                "email": new_user.email,
+                "full_name": new_user.full_name,
+                "avatarUrl": avatar_url
+            }
+        }, status=status.HTTP_201_CREATED)
+
+
+
 

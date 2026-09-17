@@ -7,7 +7,7 @@ from rest_framework import status
 from rest_framework import viewsets
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.decorators import action, api_view, permission_classes
-from .models import Video, VideoLike, VideoDislike, VideoView
+from .models import Video, VideoLike, VideoDislike, VideoView, VideoShare
 from .serializers import VideoSerializer
 from API.services.supabase_service import upload_file, upload_video
 
@@ -48,6 +48,19 @@ class VideoViewSet(viewsets.ModelViewSet):
             )
 
         return queryset.order_by('-created_at')
+
+    def perform_destroy(self, instance):
+        if instance.owner != self.request.user and not self.request.user.is_staff:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Seul le créateur propriétaire peut supprimer cette vidéo.")
+        instance.delete()
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        if instance.owner != self.request.user and not self.request.user.is_staff:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Seul le créateur propriétaire peut modifier cette vidéo.")
+        serializer.save()
 
     @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def my_videos(self, request):
@@ -394,3 +407,42 @@ class VideoViewSet(viewsets.ModelViewSet):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated], url_path='share')
+    def share(self, request, pk=None):
+        """
+        Partager une vidéo — ajoute une entrée VideoShare pour l'utilisateur connecté.
+        Quand utilisateur B partage une vidéo, elle apparaît dans le fil de tous les abonnés de B.
+        """
+        video = self.get_object()
+        note = request.data.get('note', '').strip()
+
+        share, created = VideoShare.objects.get_or_create(
+            video=video,
+            shared_by=request.user,
+            defaults={'note': note}
+        )
+
+        shares_count = VideoShare.objects.filter(video=video).count()
+
+        return Response({
+            "shared": created,
+            "already_shared": not created,
+            "shares_count": shares_count,
+            "video_id": video.id
+        })
+
+    @action(detail=True, methods=['delete'], permission_classes=[IsAuthenticated], url_path='unshare')
+    def unshare(self, request, pk=None):
+        """
+        Annuler un partage — retire l'entrée VideoShare de l'utilisateur.
+        """
+        video = self.get_object()
+        deleted, _ = VideoShare.objects.filter(video=video, shared_by=request.user).delete()
+        shares_count = VideoShare.objects.filter(video=video).count()
+
+        return Response({
+            "unshared": deleted > 0,
+            "shares_count": shares_count,
+            "video_id": video.id
+        })

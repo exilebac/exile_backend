@@ -196,9 +196,33 @@ class VideoSerializer(serializers.ModelSerializer):
         clean = str(filename).strip()
         if clean.startswith("http://") or clean.startswith("https://") or clean.startswith("data:") or clean.startswith("blob:"):
             return clean
+
+        request = self.context.get('request')
+
+        if clean.startswith("/media/"):
+            if request:
+                return request.build_absolute_uri(clean)
+            return clean
+
+        if clean.startswith("media/"):
+            path = f"/{clean}"
+            if request:
+                return request.build_absolute_uri(path)
+            return path
+
         clean_name = clean.lstrip("/")
-        supabase_base = getattr(settings, "SUPABASE_URL", "https://yovqbztvqotktkmkkqsq.supabase.co").rstrip("/")
-        return f"{supabase_base}/storage/v1/object/public/{bucket}/{clean_name}"
+
+        # Si Supabase est activement configuré avec une clé valide
+        if getattr(settings, "SUPABASE_KEY", "") and getattr(settings, "SUPABASE_URL", ""):
+            supabase_base = settings.SUPABASE_URL.rstrip("/")
+            return f"{supabase_base}/storage/v1/object/public/{bucket}/{clean_name}"
+
+        # Fallback local media Django
+        media_subdir = "videos" if bucket == "Exile_videos" else "images"
+        local_path = f"/media/{media_subdir}/{clean_name}"
+        if request:
+            return request.build_absolute_uri(local_path)
+        return local_path
 
     def get_owner_full_name(self, obj):
         """Nom réel de l'auteur, avec repli sur le username."""

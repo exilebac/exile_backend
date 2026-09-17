@@ -145,7 +145,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 'created_at': message['created_at'],
                 'read': False,
                 'is_important': False,
-                'reply_to_id': reply_to_id,
+                'reply_to_id': message.get('reply_to_id') or reply_to_id,
+                'reply_preview': message.get('reply_preview'),
             }
         )
 
@@ -302,26 +303,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
             if message_id:
                 existing = Message.objects.filter(id=message_id, conversation=conversation).first()
                 if existing:
+                    reply_preview_data = None
+                    if existing.reply_to:
+                        reply_preview_data = {
+                            'sender_name': existing.reply_to.sender.full_name or existing.reply_to.sender.username,
+                            'content': existing.reply_to.content
+                        }
                     return {
                         'id': existing.id,
                         'content': existing.content,
                         'created_at': existing.created_at.isoformat(),
                         'sender_avatar': get_user_avatar_url(self.user) or '',
+                        'reply_to_id': str(existing.reply_to.id) if existing.reply_to else None,
+                        'reply_preview': reply_preview_data,
                     }
+
+            reply_to_msg = None
+            if reply_to_id:
+                try:
+                    reply_to_msg = Message.objects.filter(id=reply_to_id, conversation=conversation).first()
+                except Exception:
+                    pass
 
             msg = Message.objects.create(
                 conversation=conversation,
                 sender=self.user,
                 content=content,
+                reply_to=reply_to_msg,
             )
             # Update conversation timestamp
             conversation.save()
+
+            reply_preview_data = None
+            if reply_to_msg:
+                reply_preview_data = {
+                    'sender_name': reply_to_msg.sender.full_name or reply_to_msg.sender.username,
+                    'content': reply_to_msg.content
+                }
 
             return {
                 'id': msg.id,
                 'content': msg.content,
                 'created_at': msg.created_at.isoformat(),
                 'sender_avatar': get_user_avatar_url(self.user) or '',
+                'reply_to_id': str(reply_to_msg.id) if reply_to_msg else None,
+                'reply_preview': reply_preview_data,
             }
         except Exception as e:
             print(f"Error saving message in ChatConsumer: {e}")

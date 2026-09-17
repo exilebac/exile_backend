@@ -6,12 +6,15 @@ from .views import (
     LogoutView, DeleteAccountView, ActiveSessionsView,
     RevokeSessionView, NotificationPreferencesView, TestSendEmailView,
     SetupTwoFactorView, ConfirmTwoFactorView, DisableTwoFactorView,
-    VerifyTwoFactorLoginView, ResendTwoFactorOtpView, BugReportView
+    VerifyTwoFactorLoginView, ResendTwoFactorOtpView, BugReportView,
+    GoogleAuthView
 )
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 urlpatterns = [
     path('register/', RegisterView.as_view(), name='register'),
+    path('google/', GoogleAuthView.as_view(), name='google_auth'),
+    path('auth/google/', GoogleAuthView.as_view(), name='google_auth_alias'),
     path('login/', CustomLoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('forgot-password/', ForgotPasswordView.as_view(), name='forgot_password'),

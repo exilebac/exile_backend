@@ -10,6 +10,7 @@ class Conversation(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     is_pinned = models.BooleanField(default=False)
+    is_archived = models.BooleanField(default=False)
     
     class Meta:
         ordering = ['-updated_at']
@@ -30,6 +31,13 @@ class Message(models.Model):
         related_name='sent_messages'
     )
     content = models.TextField()
+    reply_to = models.ForeignKey(
+        'self',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='replies'
+    )
     is_important = models.BooleanField(default=False)
     read = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
