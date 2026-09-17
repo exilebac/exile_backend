@@ -7,7 +7,7 @@ from .views import (
     RevokeSessionView, NotificationPreferencesView, TestSendEmailView,
     SetupTwoFactorView, ConfirmTwoFactorView, DisableTwoFactorView,
     VerifyTwoFactorLoginView, ResendTwoFactorOtpView, BugReportView,
-    GoogleAuthView
+    GoogleAuthView, CompleteProfileView
 )
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
@@ -15,6 +15,8 @@ urlpatterns = [
     path('register/', RegisterView.as_view(), name='register'),
     path('google/', GoogleAuthView.as_view(), name='google_auth'),
     path('auth/google/', GoogleAuthView.as_view(), name='google_auth_alias'),
+    path('complete-profile/', CompleteProfileView.as_view(), name='complete_profile'),
+    path('verify-profile/', CompleteProfileView.as_view(), name='verify_profile'),
     path('login/', CustomLoginView.as_view(), name='login'),
     path('logout/', LogoutView.as_view(), name='logout'),
     path('forgot-password/', ForgotPasswordView.as_view(), name='forgot_password'),

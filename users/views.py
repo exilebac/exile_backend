@@ -1261,9 +1261,12 @@ class GoogleAuthView(generics.GenericAPIView):
             refresh = RefreshToken.for_user(user)
             record_user_session(user, refresh, request)
 
+            is_verified = bool(user.birth_date and user.profession)
+
             return Response({
                 "success": True,
                 "is_new_user": False,
+                "is_verified": is_verified,
                 "message": "Connexion réussie avec Google.",
                 "access": str(refresh.access_token),
                 "refresh": str(refresh),
@@ -1272,45 +1275,32 @@ class GoogleAuthView(generics.GenericAPIView):
                     "username": user.username,
                     "email": user.email,
                     "full_name": user.full_name,
-                    "avatarUrl": avatar_url or getattr(profil, 'photo', None) or getattr(user, 'photo_url', None) or getattr(user, 'photo', None)
+                    "avatarUrl": avatar_url or getattr(profil, 'photo', None) or getattr(user, 'photo_url', None) or getattr(user, 'photo', None),
+                    "isVerified": is_verified,
+                    "birthDate": str(user.birth_date) if user.birth_date else None,
+                    "gender": user.gender or '',
+                    "profession": user.profession or '',
+                    "speciality": user.speciality or ''
                 }
             }, status=status.HTTP_200_OK)
 
-        # 5. Nouvel utilisateur : Vérifier si les 3 champs requis sont envoyés
+        # 5. Nouvel utilisateur : Créer le compte et le connecter IMMÉDIATEMENT sans deuxième formulaire
         birth_date = request.data.get('birth_date')
-        gender = request.data.get('gender')
-        profession = request.data.get('profession')
+        gender = request.data.get('gender') or ''
+        profession = request.data.get('profession') or ''
         speciality = request.data.get('speciality') or request.data.get('specialty') or ''
 
-        if not birth_date or not gender or not profession:
-            # Il manque les 3 champs : informer le frontend d'ouvrir le modal de finalisation avec les données vérifiées
-            return Response({
-                "success": True,
-                "is_new_user": True,
-                "needs_profile_completion": True,
-                "google_profile": {
-                    "email": email,
-                    "full_name": full_name,
-                    "avatar_url": avatar_url,
-                }
-            }, status=status.HTTP_200_OK)
-
-        # Validation de l'âge (18 ans minimum)
-        try:
-            from datetime import datetime
-            b_date = datetime.strptime(str(birth_date), '%Y-%m-%d').date()
-            today = timezone.now().date()
-            age = today.year - b_date.year - ((today.month, today.day) < (b_date.month, b_date.day))
-            if age < 18:
-                return Response(
-                    {"error": "Vous devez avoir au moins 18 ans pour créer un compte professionnel."},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-        except Exception:
-            return Response(
-                {"error": "Format de date de naissance invalide (YYYY-MM-DD requis)."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        b_date = None
+        if birth_date:
+            try:
+                from datetime import datetime
+                parsed_date = datetime.strptime(str(birth_date), '%Y-%m-%d').date()
+                today = timezone.now().date()
+                age = today.year - parsed_date.year - ((today.month, today.day) < (parsed_date.month, parsed_date.day))
+                if age >= 18:
+                    b_date = parsed_date
+            except Exception:
+                b_date = None
 
         # 6. Création sécurisée du compte dans la base de données
         name_parts = full_name.split()
@@ -1370,10 +1360,12 @@ class GoogleAuthView(generics.GenericAPIView):
         refresh = RefreshToken.for_user(new_user)
         record_user_session(new_user, refresh, request)
 
+        is_verified = bool(new_user.birth_date and new_user.profession)
+
         return Response({
             "success": True,
             "is_new_user": True,
-            "needs_profile_completion": False,
+            "is_verified": is_verified,
             "message": "Compte créé avec succès via Google.",
             "access": str(refresh.access_token),
             "refresh": str(refresh),
@@ -1382,9 +1374,86 @@ class GoogleAuthView(generics.GenericAPIView):
                 "username": new_user.username,
                 "email": new_user.email,
                 "full_name": new_user.full_name,
-                "avatarUrl": avatar_url
+                "avatarUrl": avatar_url,
+                "isVerified": is_verified,
+                "birthDate": str(new_user.birth_date) if new_user.birth_date else None,
+                "gender": new_user.gender,
+                "profession": new_user.profession,
+                "speciality": new_user.speciality
             }
         }, status=status.HTTP_201_CREATED)
+
+
+class CompleteProfileView(generics.GenericAPIView):
+    """
+    Permet à un utilisateur connecté de vérifier et compléter son profil (birth_date, gender, profession, speciality).
+    Met à jour la base de données et marque le compte comme vérifié.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, *args, **kwargs):
+        user = request.user
+        birth_date = request.data.get('birth_date')
+        gender = request.data.get('gender')
+        profession = request.data.get('profession')
+        speciality = request.data.get('speciality') or request.data.get('specialty') or ''
+
+        if not birth_date:
+            return Response({"error": "La date de naissance est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+        if not gender:
+            return Response({"error": "Le genre est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+        if not profession:
+            return Response({"error": "La profession est obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validation de l'âge (18 ans minimum)
+        try:
+            from datetime import datetime
+            b_date = datetime.strptime(str(birth_date), '%Y-%m-%d').date()
+            today = timezone.now().date()
+            age = today.year - b_date.year - ((today.month, today.day) < (b_date.month, b_date.day))
+            if age < 18:
+                return Response(
+                    {"error": "Vous devez avoir au moins 18 ans pour vérifier votre compte professionnel."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+        except Exception:
+            return Response(
+                {"error": "Format de date de naissance invalide (YYYY-MM-DD requis)."},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Mise à jour CustomUser dans la base de données
+        user.birth_date = b_date
+        user.gender = gender
+        user.profession = profession
+        user.speciality = speciality
+        user.save(update_fields=['birth_date', 'gender', 'profession', 'speciality'])
+
+        # Mise à jour ou création Profil dans la base de données
+        from profil.models import Profil
+        profil, _ = Profil.objects.get_or_create(user=user)
+        profil.profession = profession
+        profil.speciality = speciality
+        profil.save(update_fields=['profession', 'speciality'])
+
+        return Response({
+            "success": True,
+            "is_verified": True,
+            "message": "Votre compte a été vérifié avec succès !",
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "full_name": user.full_name,
+                "avatarUrl": getattr(profil, 'photo', None) or getattr(user, 'photo_url', None) or getattr(user, 'photo', None),
+                "isVerified": True,
+                "birthDate": str(user.birth_date),
+                "gender": user.gender,
+                "profession": user.profession,
+                "speciality": user.speciality
+            }
+        }, status=status.HTTP_200_OK)
+
 
 
 

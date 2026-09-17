@@ -359,6 +359,15 @@ class AbonnementViewSet(viewsets.ModelViewSet):
         transaction_id = (request.data.get('transaction_id') or '').strip().upper()
         screenshot = request.data.get('screenshot') or ''
 
+        # Tcheke si itilizatè a verifye kont li (dat nesans ak pwofesyon ranpli nan baz done a)
+        is_verified = bool(getattr(user, 'birth_date', None) and getattr(user, 'profession', None))
+        if not is_verified:
+            return Response({
+                "success": False,
+                "error": "Kont ou poko verifye. Tanpri verifye pwofil ou (dat nesans ak pwofesyon) anvan ou ka souskri nan yon plan Premium.",
+                "requires_verification": True
+            }, status=status.HTTP_403_FORBIDDEN)
+
         if not sender_phone:
             return Response({
                 "success": False,
