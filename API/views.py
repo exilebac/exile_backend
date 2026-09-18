@@ -932,7 +932,16 @@ def vault_users_list_view(request):
     total_users_count = User.objects.count()
     new_signups_today = User.objects.filter(date_joined__gte=today_start).count()
     from .vault_consumers import get_live_online_count, ONLINE_USER_UUIDS
-    online_count = get_live_online_count()
+
+    # Calcul prezans konbine : WebSocket an dirèk + aktivite resan nan 15 dènye minit yo
+    recent_threshold = now - timedelta(minutes=15)
+    from users.models import UserSession
+    recent_active_ids = set(UserSession.objects.filter(last_activity__gte=recent_threshold, is_revoked=False).values_list('user_id', flat=True))
+    recent_login_ids = set(User.objects.filter(last_login_time__gte=recent_threshold).values_list('id', flat=True))
+    ws_online_ids = {int(uid) for uid in ONLINE_USER_UUIDS if str(uid).isdigit()}
+    all_online_user_ids = ws_online_ids.union(recent_active_ids).union(recent_login_ids)
+    online_count = len(all_online_user_ids)
+
     verified_users_ids = set(UserBadge.objects.values_list('user_id', flat=True))
     verified_count = len(verified_users_ids)
     pro_count = User.objects.filter(Q(profession__isnull=False) & ~Q(profession="")).count()
@@ -963,8 +972,7 @@ def vault_users_list_view(request):
         banned_ids = [int(s.user_id) for s in VaultSuspension.objects.filter(is_active=True, duration="permanent") if str(s.user_id).isdigit()]
         qs = qs.filter(id__in=banned_ids)
     elif status_filter == "online":
-        online_ids = [int(uid) for uid in ONLINE_USER_UUIDS if str(uid).isdigit()]
-        qs = qs.filter(id__in=online_ids)
+        qs = qs.filter(id__in=all_online_user_ids)
 
     # Filtre par module
     if module_filter == "pro":
@@ -1021,10 +1029,10 @@ def vault_users_list_view(request):
     for u in page_users:
         has_badge = u.id in verified_users_ids
         is_pro = bool(u.profession or getattr(u, 'speciality', None))
-        user_module = "pro" if is_pro else "social"
+        user_module = "pro" if is_pro else "attente"
 
-        # Presans reyèl pa UUID sèlman
-        is_online = str(u.id) in ONLINE_USER_UUIDS or str(getattr(u, 'uuid', '')) in ONLINE_USER_UUIDS
+        # Presans reyèl konbine (WebSocket oswa aktivite resan nan 15 minit)
+        is_online = (u.id in all_online_user_ids) or (str(u.id) in ONLINE_USER_UUIDS) or (str(getattr(u, 'uuid', '')) in ONLINE_USER_UUIDS)
 
         active_susp = suspensions_map.get(str(u.id))
         if not u.is_active:
@@ -1082,7 +1090,7 @@ def vault_users_list_view(request):
             "username": u.username,
             "email": u.email or "Non renseigné",
             "phone": u.phone_number or "Non renseigné",
-            "profession": u.profession or ("Professionnel" if is_pro else "Membre Social"),
+            "profession": u.profession or ("Professionnel" if is_pro else "En attente de profil"),
             "speciality": u.speciality or "",
             "city": u.city or "Non renseigné",
             "country": u.country or "Non renseigné",
