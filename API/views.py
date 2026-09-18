@@ -1647,6 +1647,76 @@ def vault_user_send_message_view(request, user_id):
         return Response({"error": str(e)}, status=500)
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+def vault_users_notify_unverified_view(request):
+    """
+    Voye rapèl verifikasyon kont bay youn, plizyè, oswa tout itilizatè ki poko verifye.
+    Enregistre les notifications dans ExileNotification avec le payload d'action 'verify_profile'.
+    """
+    enforce_vault_security(request)
+    user_ids = request.data.get("user_ids", [])
+    custom_title = request.data.get("title", "").strip()
+    custom_message = request.data.get("message", "").strip()
+
+    title_text = custom_title or "Action requise : Vérification du Compte"
+    message_text = custom_message or "Bienvenue sur EXILE ! Veuillez certifier votre âge (18+) et profession pour débloquer toutes les fonctionnalités et sécuriser votre compte."
+
+    # Jwenn ID tout itilizatè ki deja gen badge vérifié
+    verified_users_ids = set(UserBadge.objects.values_list('user_id', flat=True))
+
+    target_users = []
+    if isinstance(user_ids, list) and len(user_ids) > 0:
+        for uid in user_ids:
+            u = find_user_by_any_id(uid)
+            if u:
+                target_users.append(u)
+    else:
+        # Si pa gen yon lis espesifik, pran tout itilizatè ki pa verifye
+        target_users = list(User.objects.filter(is_active=True).exclude(id__in=verified_users_ids)[:500])
+
+    if not target_users:
+        return Response({"error": "Aucun utilisateur éligible trouvé"}, status=404)
+
+    import time, secrets, json
+    admin_photo = SYSTEM_SETTINGS.get("adminProfilePhotoUrl", "")
+    created_count = 0
+
+    action_payload = json.dumps({"action": "verify_profile"})
+
+    for u in target_users:
+        try:
+            notif_id = f"vault_verify_{int(time.time()*1000)}_{secrets.token_hex(3)}"
+            ExileNotification.objects.create(
+                notif_id=notif_id,
+                user_uuid=str(u.id),
+                title=title_text,
+                message=message_text,
+                icon_url=admin_photo,
+                type="verification_reminder",
+                data_payload=action_payload,
+                read=False
+            )
+            created_count += 1
+        except Exception:
+            pass
+
+    VaultAuditLog.objects.create(
+        action="notify_unverified_users",
+        target_user_id=f"{created_count} users",
+        target_username="bulk_or_single",
+        admin_ip=get_client_ip(request),
+        reason=title_text,
+        metadata=f"Rappels de vérification envoyés à {created_count} utilisateurs"
+    )
+
+    return Response({
+        "success": True,
+        "count": created_count,
+        "message": f"Rappel de vérification envoyé avec succès à {created_count} utilisateur(s)."
+    })
+
+
 # ============================================================
 # VAULT REAL OVERVIEW, ANALYTICS & SYSTEM SETTINGS ENDPOINTS
 # ============================================================

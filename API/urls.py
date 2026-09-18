@@ -47,6 +47,7 @@ urlpatterns = [
     path('vault/users/<str:user_id>/change-status', __import__('API.views', fromlist=['vault_user_change_status_view']).vault_user_change_status_view, name='vault_user_change_status'),
     path('vault/users/<str:user_id>/reset-password', __import__('API.views', fromlist=['vault_user_reset_password_view']).vault_user_reset_password_view, name='vault_user_reset_password'),
     path('vault/users/<str:user_id>/send-message', __import__('API.views', fromlist=['vault_user_send_message_view']).vault_user_send_message_view, name='vault_user_send_message'),
+    path('vault/users/notify-unverified', __import__('API.views', fromlist=['vault_users_notify_unverified_view']).vault_users_notify_unverified_view, name='vault_users_notify_unverified'),
     path('vault/users/merge', __import__('API.views', fromlist=['vault_user_merge_view']).vault_user_merge_view, name='vault_user_merge'),
 
     # Vault Real Overview, Analytics, Broadcast & System Settings
