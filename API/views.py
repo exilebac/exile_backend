@@ -974,10 +974,11 @@ def vault_users_list_view(request):
     elif status_filter == "online":
         qs = qs.filter(id__in=all_online_user_ids)
 
-    # Filtre par module
-    if module_filter == "pro":
+    # Filtre par module : Tout itilizatè yo se manm platfòm lan piske modil sosyal la poko devlope separeman
+    # Menm si yon ansyen kach navigatè voye module=pro, nou toujou retounen tout itilizatè yo pou pa gen okenn kont ki kache
+    if module_filter == "only_pro":
         qs = qs.filter(Q(profession__isnull=False) & ~Q(profession=""))
-    elif module_filter == "social":
+    elif module_filter in ["attente", "pending_profile"]:
         qs = qs.filter(Q(profession__isnull=True) | Q(profession=""))
 
     # Filtre par badge
