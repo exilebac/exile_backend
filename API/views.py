@@ -900,6 +900,21 @@ def parse_user_device(user_agent):
     return f"{os_name} • {browser}"
 
 
+def get_all_online_user_ids():
+    """
+    Calcul prezans konbine : WebSocket an dirèk + aktivite resan nan 15 dènye minit yo.
+    Garanti ke itilizatè mobil (ekran fèmen oswa app nan background) rete detekte kòm en ligne.
+    """
+    now = timezone.now()
+    recent_threshold = now - timedelta(minutes=15)
+    from users.models import UserSession
+    from .vault_consumers import ONLINE_USER_UUIDS
+    recent_active_ids = set(UserSession.objects.filter(last_activity__gte=recent_threshold, is_revoked=False).values_list('user_id', flat=True))
+    recent_login_ids = set(User.objects.filter(last_login_time__gte=recent_threshold).values_list('id', flat=True))
+    ws_online_ids = {int(uid) for uid in ONLINE_USER_UUIDS if str(uid).isdigit()}
+    return ws_online_ids.union(recent_active_ids).union(recent_login_ids)
+
+
 @api_view(["GET"])
 @permission_classes([AllowAny])
 def vault_users_list_view(request):
@@ -933,13 +948,7 @@ def vault_users_list_view(request):
     new_signups_today = User.objects.filter(date_joined__gte=today_start).count()
     from .vault_consumers import get_live_online_count, ONLINE_USER_UUIDS
 
-    # Calcul prezans konbine : WebSocket an dirèk + aktivite resan nan 15 dènye minit yo
-    recent_threshold = now - timedelta(minutes=15)
-    from users.models import UserSession
-    recent_active_ids = set(UserSession.objects.filter(last_activity__gte=recent_threshold, is_revoked=False).values_list('user_id', flat=True))
-    recent_login_ids = set(User.objects.filter(last_login_time__gte=recent_threshold).values_list('id', flat=True))
-    ws_online_ids = {int(uid) for uid in ONLINE_USER_UUIDS if str(uid).isdigit()}
-    all_online_user_ids = ws_online_ids.union(recent_active_ids).union(recent_login_ids)
+    all_online_user_ids = get_all_online_user_ids()
     online_count = len(all_online_user_ids)
 
     verified_users_ids = set(UserBadge.objects.values_list('user_id', flat=True))
@@ -1756,8 +1765,8 @@ def vault_overview_stats_view(request):
 
     total_users = User.objects.count()
     pro_users = User.objects.filter(Q(profession__isnull=False) & ~Q(profession="")).count()
-    from .vault_consumers import get_live_online_count
-    online_count = get_live_online_count()
+    all_online_ids = get_all_online_user_ids()
+    online_count = len(all_online_ids)
     total_videos = Video.objects.count()
     views_agg = Video.objects.aggregate(total_views=Sum('views'))
     total_views = views_agg.get('total_views') or 0
