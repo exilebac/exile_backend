@@ -43,12 +43,21 @@ urlpatterns = [
 
     # Vault Users Management Endpoints (15 Features)
     path('vault/users', __import__('API.views', fromlist=['vault_users_list_view']).vault_users_list_view, name='vault_users_list'),
+    path('vault/users/', __import__('API.views', fromlist=['vault_users_list_view']).vault_users_list_view, name='vault_users_list_slash'),
     path('vault/users/<str:user_id>/toggle-badge', __import__('API.views', fromlist=['vault_user_toggle_badge_view']).vault_user_toggle_badge_view, name='vault_user_toggle_badge'),
+    path('vault/users/<str:user_id>/toggle-badge/', __import__('API.views', fromlist=['vault_user_toggle_badge_view']).vault_user_toggle_badge_view, name='vault_user_toggle_badge_slash'),
     path('vault/users/<str:user_id>/change-status', __import__('API.views', fromlist=['vault_user_change_status_view']).vault_user_change_status_view, name='vault_user_change_status'),
+    path('vault/users/<str:user_id>/change-status/', __import__('API.views', fromlist=['vault_user_change_status_view']).vault_user_change_status_view, name='vault_user_change_status_slash'),
     path('vault/users/<str:user_id>/reset-password', __import__('API.views', fromlist=['vault_user_reset_password_view']).vault_user_reset_password_view, name='vault_user_reset_password'),
+    path('vault/users/<str:user_id>/reset-password/', __import__('API.views', fromlist=['vault_user_reset_password_view']).vault_user_reset_password_view, name='vault_user_reset_password_slash'),
     path('vault/users/<str:user_id>/send-message', __import__('API.views', fromlist=['vault_user_send_message_view']).vault_user_send_message_view, name='vault_user_send_message'),
+    path('vault/users/<str:user_id>/send-message/', __import__('API.views', fromlist=['vault_user_send_message_view']).vault_user_send_message_view, name='vault_user_send_message_slash'),
     path('vault/users/notify-unverified', __import__('API.views', fromlist=['vault_users_notify_unverified_view']).vault_users_notify_unverified_view, name='vault_users_notify_unverified'),
+    path('vault/users/notify-unverified/', __import__('API.views', fromlist=['vault_users_notify_unverified_view']).vault_users_notify_unverified_view, name='vault_users_notify_unverified_slash'),
     path('vault/users/merge', __import__('API.views', fromlist=['vault_user_merge_view']).vault_user_merge_view, name='vault_user_merge'),
+    path('vault/users/merge/', __import__('API.views', fromlist=['vault_user_merge_view']).vault_user_merge_view, name='vault_user_merge_slash'),
+    path('vault/flush-cache', __import__('API.views', fromlist=['vault_flush_cache_view']).vault_flush_cache_view, name='vault_flush_cache'),
+    path('vault/flush-cache/', __import__('API.views', fromlist=['vault_flush_cache_view']).vault_flush_cache_view, name='vault_flush_cache_slash'),
 
     # Vault Real Overview, Analytics, Broadcast & System Settings
     path('vault/overview-stats', __import__('API.views', fromlist=['vault_overview_stats_view']).vault_overview_stats_view, name='vault_overview_stats'),
