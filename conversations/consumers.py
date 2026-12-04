@@ -59,8 +59,31 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         'status': 'online',
                     }
                 )
-                from API.vault_consumers import register_user_online
+                from API.vault_consumers import register_user_online, ONLINE_USER_UUIDS
                 register_user_online(str(user.id))
+
+                # Automatically mark received messages as read on connect and broadcast to sender
+                await self._mark_messages_read()
+                await self.channel_layer.group_send(
+                    self.room_group_name,
+                    {
+                        'type': 'chat.read',
+                        'user_id': str(user.id),
+                        'conversation_id': str(self.conversation_id),
+                    }
+                )
+
+                # 5. Send current status of all other participants directly to this newly connected user
+                other_participants = await self._get_other_participants(self.conversation_id, user)
+                for op in other_participants:
+                    op_id = str(op['id'])
+                    is_on = await self._is_user_online_db(op_id, op.get('uuid'))
+                    await self.send(text_data=json.dumps({
+                        'type': 'user.presence',
+                        'user_id': op_id,
+                        'username': op.get('username', ''),
+                        'status': 'online' if is_on else 'offline',
+                    }))
             except Exception:
                 pass
 
@@ -103,6 +126,23 @@ class ChatConsumer(AsyncWebsocketConsumer):
             await self._handle_edit(data)
         elif msg_type == 'chat.delete':
             await self._handle_delete(data)
+        elif msg_type in ('chat.query_presence', 'user.query_presence', 'chat.ping'):
+            await self._handle_query_presence()
+
+    async def _handle_query_presence(self):
+        try:
+            other_participants = await self._get_other_participants(self.conversation_id, self.user)
+            for op in other_participants:
+                op_id = str(op['id'])
+                is_on = await self._is_user_online_db(op_id, op.get('uuid'))
+                await self.send(text_data=json.dumps({
+                    'type': 'user.presence',
+                    'user_id': op_id,
+                    'username': op.get('username', ''),
+                    'status': 'online' if is_on else 'offline',
+                }))
+        except Exception:
+            pass
 
     # ──────────────────────────────────────────────
     # Handlers — save to DB then broadcast to group
@@ -294,11 +334,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
         ).exists()
 
     @database_sync_to_async
+    def _get_other_participants(self, conversation_id, current_user):
+        from conversations.models import Conversation
+        try:
+            conv = Conversation.objects.prefetch_related('participants').get(id=conversation_id)
+            return [
+                {
+                    'id': p.id,
+                    'uuid': str(getattr(p, 'uuid', p.id)),
+                    'username': p.username
+                }
+                for p in conv.participants.exclude(id=current_user.id)
+            ]
+        except Exception:
+            return []
+
+    @database_sync_to_async
+    def _is_user_online_db(self, user_id, user_uuid=None):
+        try:
+            from API.views import get_all_online_user_ids
+            from API.vault_consumers import ONLINE_USER_UUIDS
+            all_online = get_all_online_user_ids()
+            if int(user_id) in all_online:
+                return True
+            clean_uuid = str(user_uuid or '')
+            return (str(user_id) in ONLINE_USER_UUIDS) or (bool(clean_uuid) and clean_uuid in ONLINE_USER_UUIDS)
+        except Exception:
+            return False
+
+    @database_sync_to_async
     def _save_message(self, content, reply_to_id=None, message_id=None):
         from conversations.models import Conversation, Message
         from conversations.serializers import get_user_avatar_url
         try:
             conversation = Conversation.objects.get(id=self.conversation_id)
+
+            # Check if participants are blocked
+            from blocked.models import BlockedUser
+            from django.db.models import Q
+            other_participants = conversation.participants.exclude(id=self.user.id)
+            if BlockedUser.objects.filter(
+                Q(blocker=self.user, blocked__in=other_participants) |
+                Q(blocker__in=other_participants, blocked=self.user)
+            ).exists():
+                print(f"[WebSocket] Blocked relation exists in conv {self.conversation_id}, refusing message.")
+                return None
 
             if message_id:
                 existing = Message.objects.filter(id=message_id, conversation=conversation).first()

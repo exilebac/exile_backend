@@ -82,11 +82,11 @@ CORS_ALLOWED_ORIGINS = [
     "http://localhost:3001",
     "http://localhost:5173",
     "https://exile-backend-9q6o.onrender.com",
-    "https://exoe.netlify.app",
-    "https://exoe.vercel.app",
-    "https://exoe-neat4e0ph-exile-team1.vercel.app",
-    "https://exoe-grznqf1hw-exile-team1.vercel.app",
-    "https://exoe-9vi19nbq0-exile-team1.vercel.app",
+    "https://viraux.netlify.app",
+    "https://viraux.vercel.app",
+    "https://viraux-neat4e0ph-exile-team1.vercel.app",
+    "https://viraux-grznqf1hw-exile-team1.vercel.app",
+    "https://viraux-9vi19nbq0-exile-team1.vercel.app",
 ]
 
 CORS_ALLOWED_ORIGIN_REGEXES = [
@@ -365,4 +365,4 @@ PGECOM_SECRET_KEY = os.getenv("PGECOM_SECRET_KEY") or os.getenv("PgCom_Secret Ke
 PGECOM_MERCHANT_ID = os.getenv("PGECOM_MERCHANT_ID") or "8ccddab1-3175-405f-9878-ee5fae1562a8"
 PGECOM_BASE_URL = os.getenv("PGECOM_BASE_URL") or "https://www.pgecom.com"
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://exoe.vercel.app")
-BACKEND_WEBHOOK_URL = os.getenv("BACKEND_WEBHOOK_URL", "https://exile-backend.onrender.com")
+BACKEND_WEBHOOK_URL = os.getenv("BACKEND_WEBHOOK_URL", "https://exile-backend.onrender.com")

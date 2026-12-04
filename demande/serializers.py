@@ -6,6 +6,9 @@ from conversations.models import Conversation, Message
 User = get_user_model()
 
 
+import os
+from django.conf import settings
+
 def get_user_avatar_url(user):
     try:
         profil = getattr(user, 'profil', None)
@@ -13,19 +16,36 @@ def get_user_avatar_url(user):
             photo = str(profil.photo).strip()
             if photo.startswith('http://') or photo.startswith('https://') or photo.startswith('data:'):
                 return photo
+            if photo.startswith('/media/'):
+                return photo
+
+            clean_name = photo.lstrip('/')
+            # 1. Vérifier si le fichier existe en local dans MEDIA_ROOT
             try:
-                from API.services.supabase_service import supabase
-                result = supabase.storage.from_("Exile_images").create_signed_url(photo, 86400)
-                if isinstance(result, dict):
-                    signed = result.get('signed_url') or result.get('signedUrl') or result.get('signedURL')
-                    if signed:
-                        return signed
-                if isinstance(result, str) and result.startswith('http'):
-                    return result
+                local_img = os.path.join(settings.MEDIA_ROOT, 'images', clean_name)
+                local_dir = os.path.join(settings.MEDIA_ROOT, clean_name)
+                if os.path.exists(local_img):
+                    return f"/media/images/{clean_name}"
+                if os.path.exists(local_dir):
+                    return f"/media/{clean_name}"
             except Exception:
                 pass
-            clean_name = photo.lstrip('/')
-            return f"https://phjpbbcymhtppfkyoegk.supabase.co/storage/v1/object/public/Exile_images/{clean_name}"
+
+            # 2. Supabase signé si configuré
+            try:
+                from API.services.supabase_service import supabase
+                if supabase:
+                    result = supabase.storage.from_("Exile_images").create_signed_url(clean_name, 86400)
+                    if isinstance(result, dict):
+                        signed = result.get('signed_url') or result.get('signedUrl') or result.get('signedURL')
+                        if signed:
+                            return signed
+                    if isinstance(result, str) and result.startswith('http'):
+                        return result
+            except Exception:
+                pass
+
+            return f"/media/images/{clean_name}"
     except Exception:
         pass
     return None
@@ -39,6 +59,35 @@ class DemandeSerializer(serializers.ModelSerializer):
     receiver_username = serializers.CharField(write_only=True, required=True)
     conversation_id = serializers.SerializerMethodField()
     last_message = serializers.SerializerMethodField()
+    is_blocked = serializers.SerializerMethodField()
+    blocked_by_me = serializers.SerializerMethodField()
+
+    def get_is_blocked(self, obj):
+        try:
+            request = self.context.get('request')
+            if not request or not request.user.is_authenticated:
+                return False
+            from blocked.models import BlockedUser
+            from django.db.models import Q
+            u = request.user
+            other = obj.receiver if obj.sender == u else obj.sender
+            return BlockedUser.objects.filter(
+                Q(blocker=u, blocked=other) | Q(blocker=other, blocked=u)
+            ).exists()
+        except Exception:
+            return False
+
+    def get_blocked_by_me(self, obj):
+        try:
+            request = self.context.get('request')
+            if not request or not request.user.is_authenticated:
+                return False
+            from blocked.models import BlockedUser
+            u = request.user
+            other = obj.receiver if obj.sender == u else obj.sender
+            return BlockedUser.objects.filter(blocker=u, blocked=other).exists()
+        except Exception:
+            return False
 
     def get_sender(self, obj):
         return {
@@ -95,7 +144,7 @@ class DemandeSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'sender', 'receiver', 'sender_id', 'receiver_id',
             'receiver_username', 'message', 'status', 'created_at',
-            'conversation_id', 'last_message'
+            'conversation_id', 'last_message', 'is_blocked', 'blocked_by_me'
         ]
         extra_kwargs = {
             'sender': {'read_only': True},
@@ -113,6 +162,14 @@ class DemandeSerializer(serializers.ModelSerializer):
 
         if sender == receiver:
             raise serializers.ValidationError({'receiver_username': 'Vous ne pouvez pas envoyer de demande à vous-même'})
+
+        # Block checks
+        from blocked.models import BlockedUser
+        if BlockedUser.objects.filter(blocker=sender, blocked=receiver).exists():
+            raise serializers.ValidationError({'detail': 'Vous avez bloqué cet utilisateur. Débloquez-le pour lui envoyer une demande.'})
+
+        if BlockedUser.objects.filter(blocker=receiver, blocked=sender).exists():
+            raise serializers.ValidationError({'detail': 'Cet utilisateur vous a bloqué. Impossible de lui envoyer une demande.'})
 
         message_content = validated_data['message']
 

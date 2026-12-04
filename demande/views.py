@@ -36,7 +36,23 @@ class DemandeViewSet(viewsets.ModelViewSet):
         return queryset.order_by('-created_at')
 
     def perform_create(self, serializer):
-        serializer.save(sender=self.request.user)
+        demande = serializer.save(sender=self.request.user)
+        try:
+            channel_layer = get_channel_layer()
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'user_{demande.receiver.id}',
+                    {
+                        'type': 'user.notification',
+                        'data': {
+                            'type': 'demande_received',
+                            'demande_id': str(demande.id),
+                            'sender_name': demande.sender.get_full_name() or demande.sender.username,
+                        }
+                    }
+                )
+        except Exception:
+            pass
 
     @action(detail=True, methods=['post'])
     def accept(self, request, pk=None):
@@ -54,6 +70,19 @@ class DemandeViewSet(viewsets.ModelViewSet):
         if demande.status != 'envoye':
             return Response(
                 {'error': 'Cette demande ne peut plus être acceptée'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Vérifier si l'un des utilisateurs a bloqué l'autre
+        from blocked.models import BlockedUser
+        if BlockedUser.objects.filter(blocker=request.user, blocked=demande.sender).exists():
+            return Response(
+                {'error': 'Vous avez bloqué cet utilisateur. Débloquez-le avant d\'accepter sa demande.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        if BlockedUser.objects.filter(blocker=demande.sender, blocked=request.user).exists():
+            return Response(
+                {'error': 'Cet utilisateur vous a bloqué. Impossible d\'accepter la demande.'},
                 status=status.HTTP_400_BAD_REQUEST
             )
         

@@ -55,7 +55,18 @@ class ProfilSerializer(serializers.ModelSerializer):
 
         clean_name = clean.lstrip('/')
 
-        # Si Supabase est activement configuré avec une clé valide
+        # 1. Vérifier d'abord si le fichier existe en local dans MEDIA_ROOT
+        try:
+            local_file = os.path.join(settings.MEDIA_ROOT, 'images', clean_name)
+            if os.path.exists(local_file):
+                local_path = f"/media/images/{clean_name}"
+                if request:
+                    return request.build_absolute_uri(local_path)
+                return local_path
+        except Exception:
+            pass
+
+        # 2. Si Supabase est activement configuré avec une clé valide
         if getattr(settings, 'SUPABASE_KEY', '') and getattr(settings, 'SUPABASE_URL', ''):
             supabase_base = settings.SUPABASE_URL.rstrip('/')
             return f"{supabase_base}/storage/v1/object/public/Exile_images/{clean_name}"

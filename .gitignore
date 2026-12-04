@@ -34,3 +34,24 @@ db.sqlite3
 db.sqlite3
 __pycache__/
 *.pyc
+
+# Python virtual environment
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local backups
+backup_*.json
+env/
+
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+db.sqlite3
+env/
+venv/
+.venv/

@@ -69,15 +69,14 @@ class AbonnementSerializer(serializers.ModelSerializer):
         if full_name and full_name.strip():
             return full_name.strip()
         # Fallback: check if profil has a display name via username
-        return obj.professionnel.username
+        return (obj.professionnel.username or 'Professionnel').lstrip('@')
 
     def get_professionnel_avatar(self, obj):
         profil = getattr(obj.professionnel, 'profil', None)
         if profil and profil.photo:
-            try:
-                return profil.photo.url
-            except:
-                return str(profil.photo)
+            from .views import get_user_avatar_url
+            request = self.context.get('request') if hasattr(self, 'context') else None
+            return get_user_avatar_url(profil, request)
         return None
 
     def get_professionnel_profession(self, obj):

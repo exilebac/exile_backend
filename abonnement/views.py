@@ -24,6 +24,18 @@ def get_user_avatar_url(profil, request=None):
         return None
     if raw.startswith('http://') or raw.startswith('https://'):
         return raw
+    # Vérifier d'abord si le fichier existe localement dans MEDIA_ROOT/images
+    media_root = getattr(settings, 'MEDIA_ROOT', '')
+    if media_root:
+        import os
+        filename = raw.lstrip('/')
+        if filename.startswith('images/'):
+            filename = filename.replace('images/', '', 1)
+        local_path = os.path.join(media_root, 'images', filename)
+        if os.path.exists(local_path):
+            if request:
+                return request.build_absolute_uri(f"/media/images/{filename}")
+            return f"/media/images/{filename}"
     supabase_url = getattr(settings, 'SUPABASE_URL', '')
     if supabase_url:
         return f"{supabase_url.rstrip('/')}/storage/v1/object/public/Exile_images/{raw.lstrip('/')}"
@@ -173,7 +185,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 data.append({
                     "id": u.id,
                     "username": u.username,
-                    "name": u.get_full_name() or u.username,
+                    "name": (u.get_full_name() or u.username).lstrip('@'),
                     "avatar": avatar_url,
                     "profession": getattr(p, 'profession', 'Professionnel') if p else 'Professionnel',
                     "speciality": getattr(p, 'speciality', '') if p else '',
@@ -182,6 +194,8 @@ class AbonnementViewSet(viewsets.ModelViewSet):
                 })
             return Response(data)
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             return Response([], status=status.HTTP_200_OK)
 
     @action(detail=False, methods=['post'], permission_classes=[permissions.IsAuthenticated])

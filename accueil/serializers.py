@@ -101,6 +101,7 @@ class VideoSerializer(serializers.ModelSerializer):
             "subscribers_count",
             "is_subscribed",
             "video_available",
+            "allow_comments",
         ]
 
         read_only_fields = [

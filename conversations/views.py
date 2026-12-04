@@ -112,7 +112,23 @@ class ConversationViewSet(viewsets.ModelViewSet):
         
         # Mark all messages as read
         conversation.messages.exclude(sender=request.user).update(read=True)
-        
+
+        try:
+            from asgiref.sync import async_to_sync
+            from channels.layers import get_channel_layer
+            channel_layer = get_channel_layer()
+            if channel_layer:
+                async_to_sync(channel_layer.group_send)(
+                    f'chat_{conversation.id}',
+                    {
+                        'type': 'chat.read',
+                        'user_id': str(request.user.id),
+                        'conversation_id': str(conversation.id),
+                    }
+                )
+        except Exception:
+            pass
+
         return Response({'status': 'marked as read'})
     
     @action(detail=True, methods=['post'])
@@ -148,6 +164,15 @@ class MessageViewSet(viewsets.ModelViewSet):
         if not conversation.participants.filter(id=self.request.user.id).exists():
             from rest_framework.exceptions import PermissionDenied
             raise PermissionDenied('Vous ne participez pas à cette conversation')
+
+        # Check if user is blocked
+        from blocked.models import BlockedUser
+        from rest_framework.exceptions import PermissionDenied
+        other_participants = conversation.participants.exclude(id=self.request.user.id)
+        if BlockedUser.objects.filter(blocker=self.request.user, blocked__in=other_participants).exists():
+            raise PermissionDenied('Vous avez bloqué cet utilisateur. Vous ne pouvez plus lui envoyer de messages.')
+        if BlockedUser.objects.filter(blocker__in=other_participants, blocked=self.request.user).exists():
+            raise PermissionDenied('Cet utilisateur vous a bloqué. Vous ne pouvez plus lui envoyer de messages.')
         
         msg = serializer.save(sender=self.request.user)
         conversation.save()

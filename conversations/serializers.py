@@ -2,6 +2,9 @@ from rest_framework import serializers
 from .models import Conversation, Message, ConversationParticipant
 from users.models import CustomUser
 
+import os
+from django.conf import settings
+
 def get_user_avatar_url(user):
     try:
         profil = getattr(user, 'profil', None)
@@ -9,19 +12,36 @@ def get_user_avatar_url(user):
             photo = str(profil.photo).strip()
             if photo.startswith('http://') or photo.startswith('https://') or photo.startswith('data:'):
                 return photo
+            if photo.startswith('/media/'):
+                return photo
+
+            clean_name = photo.lstrip('/')
+            # 1. Vérifier si le fichier existe en local dans MEDIA_ROOT
             try:
-                from API.services.supabase_service import supabase
-                result = supabase.storage.from_("Exile_images").create_signed_url(photo, 86400)
-                if isinstance(result, dict):
-                    signed = result.get('signed_url') or result.get('signedUrl') or result.get('signedURL')
-                    if signed:
-                        return signed
-                if isinstance(result, str) and result.startswith('http'):
-                    return result
+                local_img = os.path.join(settings.MEDIA_ROOT, 'images', clean_name)
+                local_dir = os.path.join(settings.MEDIA_ROOT, clean_name)
+                if os.path.exists(local_img):
+                    return f"/media/images/{clean_name}"
+                if os.path.exists(local_dir):
+                    return f"/media/{clean_name}"
             except Exception:
                 pass
-            clean_name = photo.lstrip('/')
-            return f"https://phjpbbcymhtppfkyoegk.supabase.co/storage/v1/object/public/Exile_images/{clean_name}"
+
+            # 2. Supabase signé si configuré
+            try:
+                from API.services.supabase_service import supabase
+                if supabase:
+                    result = supabase.storage.from_("Exile_images").create_signed_url(clean_name, 86400)
+                    if isinstance(result, dict):
+                        signed = result.get('signed_url') or result.get('signedUrl') or result.get('signedURL')
+                        if signed:
+                            return signed
+                    if isinstance(result, str) and result.startswith('http'):
+                        return result
+            except Exception:
+                pass
+
+            return f"/media/images/{clean_name}"
     except Exception:
         pass
     return None
@@ -29,16 +49,31 @@ def get_user_avatar_url(user):
 class UserSerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
     uuid = serializers.SerializerMethodField()
+    is_online = serializers.SerializerMethodField()
 
     class Meta:
         model = CustomUser
-        fields = ['id', 'uuid', 'username', 'full_name', 'avatar_url']
+        fields = ['id', 'uuid', 'username', 'full_name', 'avatar_url', 'is_online']
 
     def get_uuid(self, obj):
         return str(obj.id)
 
     def get_avatar_url(self, obj):
         return get_user_avatar_url(obj)
+
+    def get_is_online(self, obj):
+        try:
+            # Même logique exacte que le Dashboard Admin X-Vault
+            from API.views import get_all_online_user_ids
+            from API.vault_consumers import ONLINE_USER_UUIDS
+            all_online = get_all_online_user_ids()
+            if obj.id in all_online:
+                return True
+            obj_id = str(obj.id)
+            obj_uuid = str(getattr(obj, 'uuid', ''))
+            return (obj_id in ONLINE_USER_UUIDS) or (bool(obj_uuid) and obj_uuid in ONLINE_USER_UUIDS)
+        except Exception:
+            return False
 
 class ConversationParticipantSerializer(serializers.ModelSerializer):
     user = UserSerializer(read_only=True)
@@ -87,11 +122,43 @@ class ConversationSerializer(serializers.ModelSerializer):
     participant_info = ConversationParticipantSerializer(many=True, read_only=True)
     last_message = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
+    is_blocked = serializers.SerializerMethodField()
+    blocked_by_me = serializers.SerializerMethodField()
     
     class Meta:
         model = Conversation
-        fields = ['id', 'participants', 'messages', 'participant_info', 'is_pinned', 'is_archived', 'created_at', 'updated_at', 'last_message', 'unread_count']
+        fields = [
+            'id', 'participants', 'messages', 'participant_info', 'is_pinned',
+            'is_archived', 'created_at', 'updated_at', 'last_message', 'unread_count',
+            'is_blocked', 'blocked_by_me'
+        ]
     
+    def get_is_blocked(self, obj):
+        try:
+            request = self.context.get('request')
+            if not request or not request.user or not request.user.is_authenticated:
+                return False
+            from blocked.models import BlockedUser
+            from django.db.models import Q
+            others = obj.participants.exclude(id=request.user.id)
+            return BlockedUser.objects.filter(
+                Q(blocker=request.user, blocked__in=others) |
+                Q(blocker__in=others, blocked=request.user)
+            ).exists()
+        except Exception:
+            return False
+
+    def get_blocked_by_me(self, obj):
+        try:
+            request = self.context.get('request')
+            if not request or not request.user or not request.user.is_authenticated:
+                return False
+            from blocked.models import BlockedUser
+            others = obj.participants.exclude(id=request.user.id)
+            return BlockedUser.objects.filter(blocker=request.user, blocked__in=others).exists()
+        except Exception:
+            return False
+
     def get_last_message(self, obj):
         try:
             last_msg = obj.messages.last()

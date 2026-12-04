@@ -29,6 +29,7 @@ class EvenementSerializer(serializers.ModelSerializer):
     owner_username = serializers.CharField(source='owner.username', read_only=True)
     owner_name = serializers.SerializerMethodField()
     owner_avatar = serializers.SerializerMethodField()
+    owner_profession = serializers.SerializerMethodField()
     ratings_count = serializers.SerializerMethodField()
     average_rating = serializers.SerializerMethodField()
     recording_url = serializers.SerializerMethodField()
@@ -78,7 +79,18 @@ class EvenementSerializer(serializers.ModelSerializer):
     def get_owner_avatar(self, obj):
         try:
             if hasattr(obj.owner, 'profil') and obj.owner.profil.photo:
-                return obj.owner.profil.photo.url
+                photo_val = obj.owner.profil.photo
+                if hasattr(photo_val, 'url'):
+                    return photo_val.url
+                return str(photo_val)
+        except Exception:
+            pass
+        return None
+
+    def get_owner_profession(self, obj):
+        try:
+            if hasattr(obj.owner, 'profil') and obj.owner.profil.profession:
+                return obj.owner.profil.profession
         except Exception:
             pass
         return None

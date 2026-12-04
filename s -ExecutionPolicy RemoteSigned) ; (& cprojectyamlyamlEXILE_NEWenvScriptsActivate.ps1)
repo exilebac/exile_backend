@@ -1,0 +1,160 @@
+[1mdiff --git a/evenement/consumers.py b/evenement/consumers.py[m
+[1mindex 74b346d2..3c28e09e 100644[m
+[1m--- a/evenement/consumers.py[m
+[1m+++ b/evenement/consumers.py[m
+[36m@@ -1,12 +1,13 @@[m
+ import json[m
+ import logging[m
+[32m+[m[32mimport time[m
+ from collections import defaultdict[m
+ from channels.generic.websocket import AsyncWebsocketConsumer[m
+ from channels.db import database_sync_to_async[m
+ from django.contrib.auth import get_user_model[m
+ from django.utils import timezone[m
+ from rest_framework_simplejwt.tokens import AccessToken[m
+ from rest_framework_simplejwt.exceptions import InvalidToken, TokenError[m
+ [m
+ User = get_user_model()[m
+ logger = logging.getLogger(__name__)[m
+[36m@@ -53,70 +54,102 @@[m [mclass LiveConsumer(AsyncWebsocketConsumer):[m
+                 anon_suffix = self.channel_name[-4:] if len(self.channel_name) >= 4 else "001"[m
+                 self.user_id = f"anon_{anon_suffix}"[m
+                 self.username = f"Spectateur_{anon_suffix}"[m
+                 self.full_name = "Spectateur"[m
+                 self.avatar_url = None[m
+ [m
+             # 2. Check if this user is the Host (event owner or staff)[m
+             self.is_host = await self._is_host(self.user, self.event_id)[m
+             self.is_speaker = self.is_host[m
+ [m
+[31m-            # 3. Add to channel layer group[m
+[32m+[m[32m            if self.is_host:[m
+[32m+[m[32m                await self._mark_event_started(self.event_id)[m
+[32m+[m
+[32m+[m[32m            # 2b. Paywall check for paid lives[m
+[32m+[m[32m            has_access, access_reason = await self._check_event_access(self.user, self.event_id)[m
+[32m+[m[32m            if not has_access:[m
+[32m+[m[32m                await self.send(text_data=json.dumps({[m
+[32m+[m[32m                    'type': 'live.access_denied',[m
+[32m+[m[32m                    'reason': access_reason,[m
+[32m+[m[32m                    'is_paid': True[m
+[32m+[m[32m                }))[m
+[32m+[m[32m                await self.close(code=4402)[m
+[32m+[m[32m                return[m
+[32m+[m
+[32m+[m[32m            # 3. Add to channel layer group & 88. Chat Sharding (Segmented sub-groups)[m
+[32m+[m[32m            self.shard_id = abs(hash(self.channel_name)) % 4[m
+[32m+[m[32m            self.shard_group_name = f"{self.room_group_name}_shard_{self.shard_id}"[m
+             if self.channel_layer:[m
+                 await self.channel_layer.group_add([m
+                     self.room_group_name,[m
+                     self.channel_name[m
+                 )[m
+[32m+[m[32m                await self.channel_layer.group_add([m
+[32m+[m[32m                    self.shard_group_name,[m
+[32m+[m[32m                    self.channel_name[m
+[32m+[m[32m                )[m
+ [m
+             # 4. Register in active roster[m
+             participant_data = {[m
+                 'channel_name': self.channel_name,[m
+                 'id': self.user_id,[m
+                 'username': self.username,[m
+                 'name': self.full_name,[m
+                 'avatar': self.avatar_url,[m
+                 'isHost': self.is_host,[m
+                 'isSpeaker': self.is_speaker,[m
+                 'isHandRaised': False,[m
+             }[m
+             ROOM_ROSTERS[self.room_group_name][self.channel_name] = participant_data[m
+             roster_list = list(ROOM_ROSTERS[self.room_group_name].values())[m
+             viewer_count = len(roster_list)[m
+ [m
+[31m-            # 5. Send welcome message to newly connected user with full room state[m
+[32m+[m[32m            # 5. Send welcome message to newly connected user with full room state (87. Server Timestamp Sync & 89. Secure Transport Ack)[m
+[32m+[m[32m            now_ms = int(time.time() * 1000)[m
+             await self.send(text_data=json.dumps({[m
+                 'type': 'live.welcome',[m
+                 'my_channel': self.channel_name,[m
+                 'user_id': self.user_id,[m
+                 'username': self.username,[m
+                 'is_host': self.is_host,[m
+                 'is_speaker': self.is_speaker,[m
+                 'roster': roster_list,[m
+                 'viewer_count': viewer_count,[m
+[32m+[m[32m                'server_time_ms': now_ms,[m
+[32m+[m[32m                'server_time_iso': timezone.now().isoformat(),[m
+[32m+[m[32m                'shard_id': self.shard_id,[m
+[32m+[m[32m                'is_secure_transport': True,[m
+             }))[m
+ [m
+             # 6. Broadcast user joined to other room participants[m
+             if self.channel_layer:[m
+                 await self.channel_layer.group_send([m
+                     self.room_group_name,[m
+                     {[m
+                         'type': 'live.user_joined',[m
+                         'participant': participant_data,[m
+                         'viewer_count': viewer_count,[m
+                         'sender_channel': self.channel_name,[m
+                     }[m
+                 )[m
+         except Exception as e:[m
+             logger.error(f"Error during LiveConsumer.connect: {e}", exc_info=True)[m
+ [m
+     async def disconnect(self, close_code):[m
+         try:[m
+[32m+[m[32m            # 88. Remove from shard group[m
+[32m+[m[32m            if self.channel_layer and hasattr(self, 'shard_group_name'):[m
+[32m+[m[32m                await self.channel_layer.group_discard([m
+[32m+[m[32m                    self.shard_group_name,[m
+[32m+[m[32m                    self.channel_name[m
+[32m+[m[32m                )[m
+[32m+[m
+             # Remove from roster[m
+             group_name = getattr(self, 'room_group_name', None)[m
+             if group_name and group_name in ROOM_ROSTERS:[m
+                 ROOM_ROSTERS[group_name].pop(self.channel_name, None)[m
+                 roster_list = list(ROOM_ROSTERS[group_name].values())[m
+                 viewer_count = len(roster_list)[m
+                 if not roster_list:[m
+                     ROOM_ROSTERS.pop(group_name, None)[m
+             else:[m
+                 viewer_count = 0[m
+[36m@@ -164,42 +197,347 @@[m [mclass LiveConsumer(AsyncWebsocketConsumer):[m
+                 await self.channel_layer.send(target_channel, signal_data)[m
+             elif self.channel_layer:[m
+                 await self.channel_layer.group_send(self.room_group_name, signal_data)[m
+ [m
+         # ─── 2. Live Chat Message ───[m
+         elif msg_type == 'live.chat':[m
+             text = (data.get('text') or '').strip()[m
+             if not text:[m
+                 return[m
+ [m
+[32m+[m[32m            client_id = data.get('client_id')[m
+[32m+[m[32m            reply_to = data.get('reply_to')[m
+[32m+[m[32m            role = data.get('role') or ('host' if self.is_host else ('speaker' if self.is_speaker else 'viewer'))[m
+[32m+[m[32m            is_question = bool(data.get('is_question') or text.startswith('/q ') or text.startswith('?'))[m
+[32m+[m[32m            if text.startswith('/q '):[m
+[32m+[m[32m                text = text[3:].strip()[m
+[32m+[m
+             saved_msg_id = None[m
+             if self.user:[m
+                 saved_msg_id = await self._save_live_message(self.user, self.event_id, text, self.is_host, self.is_speaker)[m
+ [m
+             timestamp = timezone.now().strftime('%H:%M')[m
+             if self.channel_layer:[m
+                 await self.channel_layer.group_send([m
+                     self.room_group_name,[m
+                     {[m
+                         'type': 'live.chat_message',[m
+                         'id': saved_msg_id or int(timezone.now().timestamp() * 1000),[m
+[32m+[m[32m                        'client_id': client_id,[m
+                         'user_id': self.user_id,[m
+                         'user': self.full_name,[m
+                         'username': self.username,[m
+                         'avatar': self.avatar_url,[m
+                         'text': text,[m
+                         'is_host': self.is_host,[m
+                         'is
