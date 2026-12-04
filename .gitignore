@@ -55,3 +55,20 @@ db.sqlite3
 env/
 venv/
 .venv/
+
+
+# modification
+env/
+venv/
+.venv/
+media/
+*.mp4
+*.mov
+*.webm
+*.avi
+*.mkv
+*.pyc
+__pycache__/
+.env
+exile_shared_ads.json
+exile_shared_inquiries.json
